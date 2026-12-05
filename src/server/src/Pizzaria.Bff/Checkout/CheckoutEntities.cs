@@ -1,10 +1,11 @@
 namespace Pizzaria.Bff.Checkout;
 
 /// <summary>
-/// Status do pedido (S3, US-402/US-501–US-504). Fluxo nesta sprint:
-/// awaiting_payment → confirmed (via webhook do Mercado Pago, ou direto no
-/// pagamento na entrega/retirada). preparing → ready → out_for_delivery →
-/// delivered avançam em S4+; cancelamento fica fora (S4).
+/// Status do pedido (S3, US-402/US-501–US-504; S4, US-505/US-601–US-603/US-1001).
+/// Fluxo S3: awaiting_payment → confirmed (via webhook do Mercado Pago, ou
+/// direto no pagamento na entrega/retirada). Fluxo S4 (KDS): confirmed →
+/// preparing → ready → out_for_delivery (entrega) ou picked_up (retirada).
+/// Cancelamento (US-505): cancelled (+ refunded quando houve estorno aprovado).
 /// </summary>
 public static class OrderStatuses
 {
@@ -14,6 +15,17 @@ public static class OrderStatuses
     public const string Ready = "ready";
     public const string OutForDelivery = "out_for_delivery";
     public const string Delivered = "delivered";
+    /// <summary>Cancelado (US-505). Sem estorno, ou estorno não aplicável.</summary>
+    public const string Cancelled = "cancelled";
+    /// <summary>Cancelado COM estorno aprovado (US-505). Status final do pedido.</summary>
+    public const string Refunded = "refunded";
+    /// <summary>Retirado no balcão (US-603). Status final do pedido de retirada.</summary>
+    public const string PickedUp = "picked_up";
+
+    /// <summary>Status finais: o pedido não muda mais de estado.</summary>
+    public static readonly string[] Terminal = [Cancelled, Refunded, Delivered, PickedUp];
+    public static bool IsTerminal(string status) =>
+        Terminal.Contains(status, StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -81,6 +93,18 @@ public sealed class Order
     public Guid? AddressId { get; set; }
     /// <summary>Snapshot do endereço no momento do pedido (p/ exibição).</summary>
     public string? AddressSnapshot { get; set; }
+    /// <summary>
+    /// Código de retirada de 4 dígitos (US-603, S4). Só p/ fulfillment "pickup",
+    /// gerado na criação do pedido; único entre pedidos de retirada ativos
+    /// (ver CheckoutService). Exposto SÓ ao cliente dono (GET /api/orders/{id})
+    /// e ao atendente/KDS (fila/detalhe/comanda). Nunca vai na lista de pedidos.
+    /// </summary>
+    public string? PickupCode { get; set; }
+    /// <summary>Motivo do cancelamento (US-505), quando cancelado.</summary>
+    public string? CancellationReason { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
+    /// <summary>Quem cancelou (Guid do usuário ou "demo-admin"). Null se não cancelado.</summary>
+    public string? CancelledByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public ICollection<OrderItem> Items { get; set; } = [];
@@ -131,6 +155,40 @@ public sealed class Payment
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public Order? Order { get; set; }
+}
+
+/// <summary>
+/// Estorno de um pagamento (S4, US-505). Registrado quando o cancelamento
+/// de um pedido JÁ PAGO exige devolver o valor ao cliente (Pix ou cartão
+/// online via Mercado Pago). Pedido pago na entrega/retirada (dinheiro ou
+/// maquininha, Payment pendente) NÃO gera Refund — não há valor a devolver.
+/// O estorno é feito ANTES de persistir o cancelamento: se o provedor falhar,
+/// o pedido NÃO é cancelado (o cliente/admin pode tentar de novo).
+/// Status: "approved" (estornado) | "failed" (tentativa recusada pelo provedor).
+/// </summary>
+public sealed class Refund
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required Guid OrderId { get; set; }
+    /// <summary>Id do pagamento no Mercado Pago estornado (null se não houver).</summary>
+    public string? MercadoPagoPaymentId { get; set; }
+    /// <summary>Método estornado: "pix" | "card" (ver <see cref="PaymentMethods"/>).</summary>
+    public required string Method { get; set; }
+    /// <summary>Valor estornado — sempre o total do pedido (estorno integral).</summary>
+    public decimal Amount { get; set; }
+    /// <summary>Status — ver <see cref="RefundStatuses"/>.</summary>
+    public required string Status { get; set; }
+    /// <summary>Id do estorno no provedor (fake: "fake-refund-...").</summary>
+    public string? ProviderRefundId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Order? Order { get; set; }
+}
+
+/// <summary>Status do estorno (S4, US-505).</summary>
+public static class RefundStatuses
+{
+    public const string Approved = "approved";
+    public const string Failed = "failed";
 }
 
 /// <summary>

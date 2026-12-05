@@ -573,6 +573,8 @@ public sealed class CartAvailabilityTests : IClassFixture<BffFactory>
         var c = _f.CreateClient();
         var user = await AccountTestHelpers.RegisterAsync(c);
         AccountTestHelpers.Authed(c, user.Access);
+        // S4 (US-1002/US-1003): pausar item exige admin — promove o usuário.
+        await AccountTestHelpers.PromoteAsync(_f, user.Id, "network_admin");
 
         // Pausa a Calabresa.
         var pause = await c.PostAsJsonAsync("/api/stores/centro/menu/calabresa/availability",

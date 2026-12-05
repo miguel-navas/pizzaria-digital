@@ -3,10 +3,12 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Pizzaria.Bff.Account;
+using Pizzaria.Bff.Admin;
 using Pizzaria.Bff.Api.Endpoints;
 using Pizzaria.Bff.Auth;
 using Pizzaria.Bff.Carts;
 using Pizzaria.Bff.Checkout;
+using Pizzaria.Bff.Delivery;
 using Pizzaria.Bff.Infrastructure.Data;
 using Pizzaria.Bff.Observability;
 using Pizzaria.Bff.Outbox;
@@ -45,6 +47,13 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<AccountService>();
 builder.Services.AddScoped<CartService>();
 builder.Services.AddScoped<CheckoutService>();
+// S4: zonas de entrega (US-601), operações de pedido/KDS (US-505/US-602/US-603/US-1001),
+// admin de cardápio/promoções/papéis (US-1002/US-1003).
+builder.Services.AddScoped<DeliveryZoneService>();
+builder.Services.AddScoped<OrderOperationsService>();
+builder.Services.AddScoped<AdminService>();
+// Parceiro de entrega (S4, US-602 — D5): fake em dev; nenhum parceiro real.
+builder.Services.AddSingleton<IDeliveryPartnerClient, FakeDeliveryPartnerClient>();
 
 // Mercado Pago (S3, US-501–US-503): sem AccessToken registrado, usa o fake
 // (dev) e loga aviso — a inicialização NUNCA falha por falta de credencial.
@@ -105,6 +114,10 @@ app.MapAccountEndpoints();
 app.MapCartEndpoints();
 app.MapCheckoutEndpoints();
 app.MapMercadoPagoWebhook();
+app.MapDeliveryZoneEndpoints();
+app.MapOrderOperationsEndpoints();
+app.MapKdsEndpoints();
+app.MapAdminEndpoints();
 
 // Garante o schema em dev/teste (InMemory) e tenta no Postgres; sem Postgres no ar,
 // loga aviso e segue (readiness /health/ready reporta o problema).

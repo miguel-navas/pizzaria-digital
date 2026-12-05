@@ -27,13 +27,13 @@ public static class AccountEndpoints
         string? Label, string? Street, string? Number, string? Complement, string? Neighborhood,
         string? City, string? State, string? ZipCode, double? Latitude, double? Longitude, bool? IsDefault);
 
-    public record UserDto(Guid Id, string Name, string Email, string? Phone, DateTimeOffset CreatedAt);
+    public record UserDto(Guid Id, string Name, string Email, string? Phone, DateTimeOffset CreatedAt, string Role, string? StoreId);
     public record AddressDto(
         Guid Id, string? Label, string Street, string? Number, string? Complement, string? Neighborhood,
         string City, string? State, string ZipCode, double? Latitude, double? Longitude,
         bool IsDefault, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
-    public static UserDto ToDto(AppUser u) => new(u.Id, u.Name, u.Email, u.Phone, u.CreatedAt);
+    public static UserDto ToDto(AppUser u) => new(u.Id, u.Name, u.Email, u.Phone, u.CreatedAt, u.Role, u.StoreId);
 
     public static AddressDto ToDto(Address a) => new(
         a.Id, a.Label, a.Street, a.Number, a.Complement, a.Neighborhood, a.City, a.State,

@@ -40,10 +40,21 @@ export type OrderStatus =
   | 'awaiting_payment'
   | 'confirmed'
   | 'preparing'
+  | 'ready'
   | 'out_for_delivery'
   | 'delivered'
+  | 'picked_up'
   | 'cancelled'
   | string
+
+/** Entrega terceirizada (S4 — US-602): vem de GET /api/orders/{id}/delivery. */
+export interface DeliveryInfo {
+  partner?: string | null
+  trackingCode?: string | null
+  status?: string | null
+  requestedAt?: string | null
+  updatedAt?: string | null
+}
 
 export interface CheckoutBlock {
   code: string
@@ -97,6 +108,17 @@ export interface Order {
   createdAt?: string
   addressId?: string | null
   addressSnapshot?: string | null
+  /** Código de retirada de 4 dígitos (S4 — US-603; só p/ retirada). */
+  pickupCode?: string | null
+  /** Entrega terceirizada (S4 — US-602). */
+  delivery?: DeliveryInfo | null
+  /** Estorno, quando o pedido foi cancelado (S4 — US-505). */
+  refund?: {
+    method: string
+    status: string
+    amount?: number | null
+  } | null
+  cancelledAt?: string | null
 }
 
 /**
@@ -165,12 +187,18 @@ export function orderStatusLabel(status: OrderStatus): string {
       return 'Confirmado'
     case 'preparing':
       return 'Em preparo'
+    case 'ready':
+      return 'Pronto para retirar'
     case 'out_for_delivery':
       return 'Saiu para entrega'
     case 'delivered':
       return 'Entregue'
+    case 'picked_up':
+      return 'Retirado'
     case 'cancelled':
       return 'Cancelado'
+    case 'refunded':
+      return 'Cancelado (estornado)'
     default:
       return status
   }

@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Pizzaria.Bff.Account;
+using Pizzaria.Bff.Admin;
 using Pizzaria.Bff.Carts;
 using Pizzaria.Bff.Catalog;
 using Pizzaria.Bff.Checkout;
+using Pizzaria.Bff.Delivery;
 
 namespace Pizzaria.Bff.Infrastructure.Data;
 
@@ -49,6 +51,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<ProcessedWebhook> ProcessedWebhooks => Set<ProcessedWebhook>();
+    public DbSet<Refund> Refunds => Set<Refund>();
+    public DbSet<Delivery.DeliveryZone> DeliveryZones => Set<Delivery.DeliveryZone>();
+    public DbSet<Delivery.Dispatch> Dispatches => Set<Delivery.Dispatch>();
+    public DbSet<Admin.Promotion> Promotions => Set<Admin.Promotion>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -80,6 +86,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.PasswordHash).HasMaxLength(200).IsRequired();
             e.Property(x => x.AuthProvider).HasMaxLength(50).IsRequired();
             e.Property(x => x.ExternalId).HasMaxLength(200);
+            e.Property(x => x.Role).HasMaxLength(30).IsRequired();
+            e.Property(x => x.StoreId).HasMaxLength(50);
             e.Property(x => x.PreferredStoreId).HasMaxLength(50);
         });
         modelBuilder.Entity<Address>(e =>
@@ -187,6 +195,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.DeliveryFee).HasColumnType("decimal(10,2)");
             e.Property(x => x.Total).HasColumnType("decimal(10,2)");
             e.Property(x => x.EtaLabel).HasMaxLength(50).IsRequired();
+            e.Property(x => x.PickupCode).HasMaxLength(4);
+            e.Property(x => x.CancellationReason).HasMaxLength(500);
+            e.Property(x => x.CancelledByUserId).HasMaxLength(200);
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.CreatedAt);
         });
@@ -220,6 +231,52 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(x => x.MercadoPagoPaymentId).IsUnique();
             e.Property(x => x.Result).HasMaxLength(50).IsRequired();
             e.HasIndex(x => x.ReceivedAt);
+        });
+        // Estorno (S4, US-505).
+        modelBuilder.Entity<Refund>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Order).WithMany().HasForeignKey(x => x.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Method).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Amount).HasColumnType("decimal(10,2)");
+            e.Property(x => x.MercadoPagoPaymentId).HasMaxLength(100);
+            e.Property(x => x.ProviderRefundId).HasMaxLength(100);
+            e.HasIndex(x => x.OrderId);
+        });
+        // Zonas de entrega (S4, US-601) — seed = regras provisórias da S3.
+        modelBuilder.Entity<DeliveryZone>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Fee).HasColumnType("decimal(10,2)");
+            e.HasIndex(x => x.StoreId);
+            e.HasData(DeliveryZoneSeed.Zones);
+        });
+        // Acionamento do parceiro de entrega (S4, US-602).
+        modelBuilder.Entity<Dispatch>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Order).WithMany().HasForeignKey(x => x.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.OrderId).IsUnique();
+            e.Property(x => x.Partner).HasMaxLength(100).IsRequired();
+            e.Property(x => x.TrackingCode).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            e.HasIndex(x => x.TrackingCode);
+        });
+        // Promoções por loja (S4, US-1002).
+        modelBuilder.Entity<Promotion>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.Property(x => x.DiscountType).HasMaxLength(20).IsRequired();
+            e.Property(x => x.DiscountValue).HasColumnType("decimal(10,2)");
+            e.HasIndex(x => x.StoreId);
+            e.HasIndex(x => x.Active);
         });
     }
 }

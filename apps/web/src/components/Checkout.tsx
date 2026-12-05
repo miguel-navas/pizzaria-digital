@@ -27,6 +27,7 @@ import QRCode from 'qrcode'
 import { formatPrice } from '../data/menu'
 import { listAddresses, type Address } from '../lib/auth'
 import type { Cart } from '../lib/cart'
+import DeliveryZones from './DeliveryZones'
 import {
   blockMessage,
   createOrder,
@@ -637,6 +638,9 @@ export default function Checkout({
                 </fieldset>
               )}
             </div>
+          )}
+          {fulfillment === 'delivery' && storeId && (
+            <DeliveryZones storeId={storeId} />
           )}
           {fulfillment === 'pickup' && (
             <p>Você retira o pedido no balcão da loja — sem taxa de entrega.</p>

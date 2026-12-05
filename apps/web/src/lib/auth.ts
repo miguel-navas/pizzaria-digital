@@ -36,6 +36,16 @@ export interface User {
   email: string
   phone: string | null
   createdAt: string
+  /**
+   * Papel (S4 — US-1002), quando o BFF o devolver em /api/account/me:
+   * "network_admin" (admin da rede, vê todas as lojas) ou "store_admin"
+   * (admin de uma loja, com `storeId`). O BFF da S1 não devolve estes
+   * campos — sem eles, o front mostra o seletor de lojas e o servidor
+   * continua sendo a fonte de verdade da autorização.
+   */
+  role?: string | null
+  /** Loja do admin da loja (só quando role === "store_admin"). */
+  storeId?: string | null
 }
 
 export interface AuthTokens {

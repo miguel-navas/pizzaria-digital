@@ -45,7 +45,8 @@ public static class CheckoutEndpoints
     public record OrderDto(
         Guid OrderId, string Number, string Status, string StoreId, string Fulfillment,
         decimal Subtotal, decimal DeliveryFee, decimal Total, int EtaMinutes, string EtaLabel,
-        string? AddressSnapshot, DateTimeOffset CreatedAt, List<OrderItemDto> Items, PaymentDto Payment);
+        string? AddressSnapshot, DateTimeOffset CreatedAt, List<OrderItemDto> Items, PaymentDto Payment,
+        string? PickupCode = null);
     public record OrderSummaryDto(
         Guid OrderId, string Number, string Status, string StoreId, string Fulfillment,
         decimal Total, int EtaMinutes, string PaymentMethod, string PaymentStatus, DateTimeOffset CreatedAt);
@@ -66,7 +67,12 @@ public static class CheckoutEndpoints
         p.Method, p.Status, p.MercadoPagoPaymentId,
         p.PixQrCode, p.PixCopyPaste, p.PixExpiresAt, p.ChangeFor, p.CardLastFour);
 
-    private static OrderDto ToOrderDto(Order o) => new(
+    /// <summary>
+    /// DTO do pedido. PickupCode (S4, US-603) SÓ vai quando includePickupCode:
+    /// detalhe do dono e telas de atendente/KDS. A lista de pedidos nunca traz
+    /// o código (qualquer um com o token veria todos os códigos).
+    /// </summary>
+    internal static OrderDto ToOrderDto(Order o, bool includePickupCode = false) => new(
         o.Id, o.Number, o.Status, o.StoreId, o.Fulfillment,
         o.Subtotal, o.DeliveryFee, o.Total, o.EtaMinutes, o.EtaLabel,
         o.AddressSnapshot, o.CreatedAt,
@@ -74,7 +80,8 @@ public static class CheckoutEndpoints
             new OrderItemDto(i.CartItemId, i.Description, i.Quantity, i.UnitPrice, i.UnitPrice * i.Quantity)).ToList(),
         o.Payment is null
             ? new PaymentDto("", "pending", null, null, null, null, null, null)
-            : ToPaymentDto(o.Payment));
+            : ToPaymentDto(o.Payment),
+        includePickupCode ? o.PickupCode : null);
 
     private static IResult CheckoutError(CheckoutService.CheckoutError e) => e.StatusCode switch
     {
@@ -130,7 +137,7 @@ public static class CheckoutEndpoints
             var order = await svc.GetOrderAsync(userId.Value, id, ct);
             return order is null
                 ? Results.NotFound(new { error = "order_not_found" })
-                : Results.Ok(ToOrderDto(order));
+                : Results.Ok(ToOrderDto(order, includePickupCode: true));
         });
     }
 

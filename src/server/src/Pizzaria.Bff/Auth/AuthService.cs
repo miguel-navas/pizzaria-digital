@@ -23,7 +23,12 @@ public sealed record AuthTokens(string AccessToken, string RefreshToken, DateTim
 
 public sealed class TokenService(JwtOptions options)
 {
-    public string CreateAccessToken(string userId, string email, string? storeId = null)
+    /// <summary>
+    /// Cria o access JWT. role/storeId (S4, US-1002) vão como claims "role" e
+    /// "store_id" — INFORMATIVAS: os endpoints admin/KDS leem o papel do banco
+    /// (AdminAuth), não da claim, então um papel trocado no banco vale na hora.
+    /// </summary>
+    public string CreateAccessToken(string userId, string email, string? storeId = null, string? role = null)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(options.Key));
         var claims = new List<Claim>
@@ -32,6 +37,7 @@ public sealed class TokenService(JwtOptions options)
             new(ClaimTypes.Email, email),
         };
         if (storeId is not null) claims.Add(new Claim("store_id", storeId));
+        if (role is not null) claims.Add(new Claim(ClaimTypes.Role, role));
         var expires = DateTime.UtcNow.AddMinutes(options.AccessTokenMinutes);
         var token = new JwtSecurityToken(
             issuer: options.Issuer,
@@ -111,7 +117,8 @@ public sealed class AuthService(AppDbContext db, TokenService tokens, JwtOptions
         });
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Login OK para {Email} (familia de refresh {FamilyId})", email, familyId);
-        return new AuthTokens(tokens.CreateAccessToken(userId, email), refresh,
+        // Demo = NetworkAdmin (S4, US-1002): conta admin demo histórica.
+        return new AuthTokens(tokens.CreateAccessToken(userId, email, role: Admin.UserRoles.NetworkAdmin), refresh,
             DateTimeOffset.UtcNow.AddMinutes(options.AccessTokenMinutes));
     }
 
@@ -143,21 +150,29 @@ public sealed class AuthService(AppDbContext db, TokenService tokens, JwtOptions
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(options.RefreshTokenDays),
         });
         await db.SaveChangesAsync(ct);
-        var email = await ResolveEmailAsync(stored.UserId, ct);
-        return new AuthTokens(tokens.CreateAccessToken(stored.UserId, email), next,
+        var actor = await ResolveActorAsync(stored.UserId, ct);
+        return new AuthTokens(tokens.CreateAccessToken(stored.UserId, actor.Email, actor.StoreId, actor.Role), next,
             DateTimeOffset.UtcNow.AddMinutes(options.AccessTokenMinutes));
+    }
+
+    /// <summary>Papel/e-mail/loja do dono do refresh: usuário real (Guid → AppUser) ou demo ("demo-{email}" → NetworkAdmin).</summary>
+    private async Task<(string Email, string? StoreId, string? Role)> ResolveActorAsync(string userId, CancellationToken ct)
+    {
+        if (Guid.TryParse(userId, out var guid))
+        {
+            var user = await db.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == guid, ct);
+            if (user is not null) return (user.Email, user.StoreId, user.Role);
+        }
+        return userId.StartsWith("demo-", StringComparison.Ordinal)
+            ? (userId["demo-".Length..], null, Admin.UserRoles.NetworkAdmin)
+            : (userId, null, null);
     }
 
     /// <summary>E-mail da claim do access renovado: usuário real (Guid → AppUser.Email) ou demo ("demo-{email}").</summary>
     private async Task<string> ResolveEmailAsync(string userId, CancellationToken ct)
     {
-        if (Guid.TryParse(userId, out var guid))
-        {
-            var user = await db.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == guid, ct);
-            if (user is not null) return user.Email;
-        }
-        return userId.StartsWith("demo-", StringComparison.Ordinal)
-            ? userId["demo-".Length..] : userId;
+        var (email, _, _) = await ResolveActorAsync(userId, ct);
+        return email;
     }
 
     public async Task<bool> LogoutAsync(string refreshToken, CancellationToken ct)

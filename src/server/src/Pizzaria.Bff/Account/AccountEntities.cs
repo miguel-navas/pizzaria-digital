@@ -20,6 +20,14 @@ public sealed class AppUser
     public string AuthProvider { get; set; } = "email";
     /// <summary>Id externo do provedor (ex.: sub do Google). Null para contas "email".</summary>
     public string? ExternalId { get; set; }
+    /// <summary>
+    /// Papel do usuário (S4, US-1002 — ver <see cref="Admin.UserRoles"/>).
+    /// "customer" (padrão) | "store_admin" | "network_admin". Cadastro sempre
+    /// cria "customer"; a promoção é feita por um NetworkAdmin (ou seed no banco).
+    /// </summary>
+    public string Role { get; set; } = Admin.UserRoles.Customer;
+    /// <summary>Loja do StoreAdmin (AppUser.StoreId). Null p/ customer e network_admin.</summary>
+    public string? StoreId { get; set; }
     /// <summary>Loja preferida (id do catálogo, ex.: "centro"). Persistida pelo POST /session/store.</summary>
     public string? PreferredStoreId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

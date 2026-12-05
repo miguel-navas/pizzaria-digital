@@ -17,6 +17,10 @@ import PizzaBuilder from './components/PizzaBuilder'
 import CartView from './components/CartView'
 import Checkout from './components/Checkout'
 import OrdersView from './components/OrdersView'
+import DeliveryZones from './components/DeliveryZones'
+import KitchenView from './components/KitchenView'
+import PickupConfirmView from './components/PickupConfirmView'
+import AdminView from './components/AdminView'
 import { getMenu } from './lib/menuCache'
 import {
   clearCart,
@@ -35,7 +39,7 @@ import './App.css'
 
 type AccountView = 'home' | 'login' | 'register' | 'forgot' | 'profile' | 'addresses'
 
-type ShopView = 'menu' | 'builder' | 'cart' | 'checkout' | 'orders'
+type ShopView = 'menu' | 'builder' | 'cart' | 'checkout' | 'orders' | 'kitchen' | 'pickup' | 'admin'
 
 type CategoryFilter = 'todas' | MenuCategory
 
@@ -482,6 +486,10 @@ function App() {
               {locationMessage}
             </p>
           )}
+          {/* S4 — US-601: zonas e taxas de entrega da loja selecionada. */}
+          {store && (
+            <DeliveryZones storeId={store.id} distanceKm={store.distanceKm} />
+          )}
         </section>
 
         {syncNotice && (
@@ -541,6 +549,36 @@ function App() {
           )}
         </nav>
 
+        {/* S4 — Operação da loja (KDS, retirada e admin): telas da equipe. */}
+        {user && (
+          <nav className="shop-tabs" aria-label="Operação da loja">
+            <button
+              type="button"
+              aria-pressed={shopView === 'kitchen'}
+              className={shopView === 'kitchen' ? 'filter-button active' : 'filter-button'}
+              onClick={() => setShopView('kitchen')}
+            >
+              Cozinha (KDS)
+            </button>
+            <button
+              type="button"
+              aria-pressed={shopView === 'pickup'}
+              className={shopView === 'pickup' ? 'filter-button active' : 'filter-button'}
+              onClick={() => setShopView('pickup')}
+            >
+              Retirada no balcão
+            </button>
+            <button
+              type="button"
+              aria-pressed={shopView === 'admin'}
+              className={shopView === 'admin' ? 'filter-button active' : 'filter-button'}
+              onClick={() => setShopView('admin')}
+            >
+              Administração
+            </button>
+          </nav>
+        )}
+
         {shopView === 'builder' && store && (
           <PizzaBuilder
             storeId={store.id}
@@ -591,6 +629,16 @@ function App() {
         )}
 
         {shopView === 'orders' && user && <OrdersView />}
+
+        {shopView === 'kitchen' && user && (
+          <KitchenView stores={stores} initialStoreId={storeId} />
+        )}
+
+        {shopView === 'pickup' && user && (
+          <PickupConfirmView stores={stores} initialStoreId={storeId} />
+        )}
+
+        {shopView === 'admin' && user && <AdminView user={user} stores={stores} />}
 
         {shopView === 'menu' && store && (
           <section className="store-home" aria-label="Home da loja">
@@ -692,7 +740,7 @@ function App() {
       )}
 
       <footer className="footer">
-        <p>Pizzaria Digital — Sprint S3 · Pagamento e checkout</p>
+        <p>Pizzaria Digital — Sprint S4 · Operação da loja</p>
       </footer>
     </div>
   )

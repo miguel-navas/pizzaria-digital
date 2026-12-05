@@ -31,8 +31,11 @@ public sealed record MercadoPagoPaymentResult(
 /// <summary>Resultado da consulta de um pagamento no Mercado Pago (fonte de verdade do webhook).</summary>
 public sealed record MercadoPagoPaymentStatus(string PaymentId, string Status);
 
+/// <summary>Resultado do estorno de um pagamento no Mercado Pago.</summary>
+public sealed record MercadoPagoRefundResult(string RefundId, string Status);
+
 /// <summary>
-/// Cliente do Mercado Pago (S3, US-501/US-502). O BFF nunca toca em dados
+/// Cliente do Mercado Pago (S3, US-501/US-502; S4, US-505 estorno). O BFF nunca toca em dados
 /// de cartão: o front tokeniza via MercadoPago.js e só envia o token.
 /// Status do provedor: "approved" | "pending" | "rejected" | "cancelled" | "in_process".
 /// </summary>
@@ -43,6 +46,8 @@ public interface IMercadoPagoClient
     Task<MercadoPagoPaymentResult> CreateCardPaymentAsync(
         string cardToken, decimal amount, string description, string externalReference, CancellationToken ct);
     Task<MercadoPagoPaymentStatus?> GetPaymentAsync(string paymentId, CancellationToken ct);
+    /// <summary>Estorna integralmente um pagamento aprovado (S4, US-505). Status: "approved" | "rejected".</summary>
+    Task<MercadoPagoRefundResult> RefundPaymentAsync(string paymentId, decimal amount, CancellationToken ct);
 }
 
 /// <summary>
@@ -83,6 +88,10 @@ public sealed class FakeMercadoPagoClient : IMercadoPagoClient
         var status = paymentId.Contains("rejected", StringComparison.OrdinalIgnoreCase) ? "rejected" : "approved";
         return Task.FromResult<MercadoPagoPaymentStatus?>(new MercadoPagoPaymentStatus(paymentId, status));
     }
+
+    /// <summary>Estorno fake (S4, US-505): sempre aprovado, sem mover dinheiro real.</summary>
+    public Task<MercadoPagoRefundResult> RefundPaymentAsync(string paymentId, decimal amount, CancellationToken ct) =>
+        Task.FromResult(new MercadoPagoRefundResult("fake-refund-" + Guid.NewGuid().ToString("N"), "approved"));
 }
 
 /// <summary>
@@ -155,6 +164,30 @@ public sealed class MercadoPagoHttpClient(HttpClient http, IOptions<MercadoPagoO
         var json = await res.Content.ReadFromJsonAsync<JsonElement>(ct);
         var id = json.GetProperty("id").GetRawText().Trim('"');
         return new MercadoPagoPaymentStatus(id, json.GetProperty("status").GetString()!);
+    }
+
+    /// <summary>
+    /// Estorno real (S4, US-505): POST /v1/payments/{id}/refunds. NÃO VALIDADO
+    /// (sem credenciais — ver o cabeçalho da classe): só valida com AccessToken
+    /// sandbox/produção. Estorno integral (amount = total do pedido).
+    /// </summary>
+    public async Task<MercadoPagoRefundResult> RefundPaymentAsync(string paymentId, decimal amount, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/v1/payments/{Uri.EscapeDataString(paymentId)}/refunds");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.AccessToken);
+        req.Headers.Add("X-Idempotency-Key", Guid.NewGuid().ToString("N"));
+        req.Content = JsonContent.Create(new Dictionary<string, object?> { ["amount"] = amount });
+        using var res = await http.SendAsync(req, ct);
+        var text = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            logger.LogWarning("Mercado Pago recusou o estorno de {PaymentId} ({Status}): {Body}", paymentId, (int)res.StatusCode, text);
+            throw new MercadoPagoException($"Mercado Pago retornou {(int)res.StatusCode}: {text}");
+        }
+        var json = JsonSerializer.Deserialize<JsonElement>(text);
+        var id = json.TryGetProperty("id", out var idProp) ? idProp.GetRawText().Trim('"') : paymentId;
+        var status = json.TryGetProperty("status", out var st) ? st.GetString()! : "approved";
+        return new MercadoPagoRefundResult(id, status);
     }
 
     private async Task<JsonElement> PostPaymentAsync(Dictionary<string, object?> body, CancellationToken ct)

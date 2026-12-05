@@ -27,6 +27,8 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
         var c = f.CreateClient();
         var user = await AccountTestHelpers.RegisterAsync(c);
         AccountTestHelpers.Authed(c, user.Access);
+        // S4 (US-1002/US-1003): pausar item exige admin — promove o usuário.
+        await AccountTestHelpers.PromoteAsync(f, user.Id, "network_admin");
         return c;
     }
 
@@ -464,6 +466,8 @@ public sealed class CheckoutBlockingTests : IClassFixture<BffFactory>
         var c = f.CreateClient();
         var user = await AccountTestHelpers.RegisterAsync(c);
         AccountTestHelpers.Authed(c, user.Access);
+        // S4 (US-1002/US-1003): pausar item exige admin — promove o usuário.
+        await AccountTestHelpers.PromoteAsync(f, user.Id, "network_admin");
         return c;
     }
 

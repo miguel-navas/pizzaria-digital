@@ -40,7 +40,7 @@ public sealed class AccountService(AppDbContext db, TokenService tokens, JwtOpti
             AuthProvider = "email",
         };
         db.AppUsers.Add(user);
-        var authTokens = AddRefreshToken(user.Id.ToString(), user.Email, Guid.NewGuid());
+        var authTokens = AddRefreshToken(user, Guid.NewGuid());
         db.OutboxMessages.Add(new OutboxMessage
         {
             Type = "UserRegistered",
@@ -68,7 +68,7 @@ public sealed class AccountService(AppDbContext db, TokenService tokens, JwtOpti
     /// <summary>Emite access JWT + refresh opaco (nova família) + UserLoggedIn no outbox, mesma transação.</summary>
     public async Task<AuthTokens> IssueTokensAsync(AppUser user, CancellationToken ct)
     {
-        var authTokens = AddRefreshToken(user.Id.ToString(), user.Email, Guid.NewGuid());
+        var authTokens = AddRefreshToken(user, Guid.NewGuid());
         db.OutboxMessages.Add(new OutboxMessage
         {
             Type = "UserLoggedIn",
@@ -78,17 +78,18 @@ public sealed class AccountService(AppDbContext db, TokenService tokens, JwtOpti
         return authTokens;
     }
 
-    private AuthTokens AddRefreshToken(string userId, string email, Guid familyId)
+    private AuthTokens AddRefreshToken(AppUser user, Guid familyId)
     {
         var refresh = TokenService.NewOpaqueToken();
         db.RefreshTokens.Add(new RefreshToken
         {
             TokenHash = TokenService.Hash(refresh),
-            UserId = userId,
+            UserId = user.Id.ToString(),
             FamilyId = familyId,
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(options.RefreshTokenDays),
         });
-        return new AuthTokens(tokens.CreateAccessToken(userId, email), refresh,
+        // Papel/loja (S4, US-1002) vão como claims informativas do JWT.
+        return new AuthTokens(tokens.CreateAccessToken(user.Id.ToString(), user.Email, user.StoreId, user.Role), refresh,
             DateTimeOffset.UtcNow.AddMinutes(options.AccessTokenMinutes));
     }
 

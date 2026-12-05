@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Pizzaria.Bff.Catalog;
@@ -154,12 +155,15 @@ public static class CatalogEndpoints
         });
 
         // US-204 / PIZ-27 — pausar/reativar um item do cardápio ("86").
-        // PROVISÓRIO: exige apenas JWT válido (demo S0). Papéis de admin chegam
-        // em S4 (US-1002/US-1003); até lá qualquer usuário autenticado pode
-        // pausar um item — documentado como limitação conhecida, não como regra.
+        // S4 (US-1002/US-1003): exige admin da loja (StoreAdmin da própria loja
+        // ou NetworkAdmin) — a liberação p/ qualquer usuário autenticado era
+        // provisória na S1 e foi fechada aqui. O toggle de 1 clique vive em
+        // AdminEndpoints (POST .../toggle-availability) e usa o mesmo mecanismo.
         api.MapPost("/stores/{id}/menu/{itemId}/availability", async (
-            string id, string itemId, SetAvailabilityRequest req, AppDbContext db, CancellationToken ct) =>
+            string id, string itemId, SetAvailabilityRequest req, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
         {
+            var (_, authError) = await AdminAuth.RequireStoreAdminAsync(user, db, id, ct);
+            if (authError is not null) return authError;
             if (req.Available is null)
                 return Results.BadRequest(new { error = "invalid_request", detail = "available é obrigatório (bool)" });
             var store = await FindStoreAsync(db, id, ct);

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Pizzaria.Bff.Account;
 using Pizzaria.Bff.Api.Endpoints;
 using Pizzaria.Bff.Carts;
+using Pizzaria.Bff.Delivery;
 using Pizzaria.Bff.Infrastructure.Data;
 
 namespace Pizzaria.Bff.Checkout;
@@ -37,28 +38,26 @@ public sealed record CheckoutPreview(
     bool CanCheckout);
 
 /// <summary>
-/// Serviço de domínio do checkout (S3 — US-402/US-501–US-504).
+/// Serviço de domínio do checkout (S3 — US-402/US-501–US-504; S4 — US-601/US-603).
 /// Regras que vivem aqui (nunca no endpoint):
 /// - TUDO é revalidado no servidor a partir do carrinho ativo: item 86
 ///   bloqueia, preço é recalculado (o do cliente é ignorado — o cliente
 ///   nem envia preço), frete e pedido mínimo são validados de novo no create;
-/// - frete por zona (seed/provisório, a confirmar com a operação): haversine
-///   loja→endereço, 0–3 km R$ 5,00; 3–6 km R$ 8,00; acima de 6 km fora da
-///   área (delivery bloqueado; retirada sempre disponível);
+/// - frete por zona DA LOJA (S4, US-601): a taxa vem das DeliveryZones ativas
+///   (seed provisório, a confirmar com a operação: 0–3 km R$ 5,00; 3–6 km
+///   R$ 8,00; acima de 6 km fora da área). A regra fixa da S3 foi removida;
 /// - pedido mínimo R$ 25,00 sobre o subtotal (sem frete);
 /// - ETA (seed/provisório): entrega 40–60 min (etaMinutes 50), retirada 25 min;
 /// - endereço sem coordenadas NÃO usa distância 0 — delivery é bloqueado com
 ///   "address_without_coordinates" (distância 0 seria frete errado);
 /// - só o webhook do Mercado Pago (ou o pagamento na entrega/retirada) move
-///   o pedido para confirmado — nunca aceitar confirmação vinda do front.
+///   o pedido para confirmado — nunca aceitar confirmação vinda do front;
+/// - pedido de retirada ganha PickupCode de 4 dígitos na criação (S4, US-603),
+///   único entre os pedidos de retirada ativos.
 /// </summary>
-public sealed class CheckoutService(AppDbContext db, CartService carts, IMercadoPagoClient mercadoPago, ILogger<CheckoutService> logger)
+public sealed class CheckoutService(AppDbContext db, CartService carts, IMercadoPagoClient mercadoPago, DeliveryZoneService zones, ILogger<CheckoutService> logger)
 {
     public const decimal MinOrder = 25.00m;
-    public const decimal FeeZone1 = 5.00m; // 0–3 km
-    public const decimal FeeZone2 = 8.00m; // 3–6 km
-    public const double Zone1MaxKm = 3.0;
-    public const double Zone2MaxKm = 6.0;
     public const int DeliveryEtaMinutes = 50; // rótulo "40–60 min"
     public const int PickupEtaMinutes = 25;
 
@@ -155,6 +154,8 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
             EtaLabel = etaLabel,
             AddressId = address?.Id,
             AddressSnapshot = address is null ? null : FormatAddress(address),
+            // Código de retirada (S4, US-603): só p/ pickup, gerado pelo servidor.
+            PickupCode = fulfillment == "pickup" ? await NewPickupCodeAsync(ct) : null,
         };
         foreach (var item in items)
         {
@@ -399,10 +400,10 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
     }
 
     /// <summary>
-    /// Frete por zona + ETA. Retirada: sem frete, sem endereço, ETA 25 min.
+    /// Frete por zona da loja (S4, US-601) + ETA. Retirada: sem frete, sem endereço, ETA 25 min.
     /// Delivery: precisa de endereço (o informado ou o padrão); sem endereço →
     /// "address_required"; sem coordenadas → "address_without_coordinates"
-    /// (nunca distância 0); &gt; 6 km → "out_of_delivery_area".
+    /// (nunca distância 0); sem zona ativa p/ a distância → "out_of_delivery_area".
     /// </summary>
     private async Task<(decimal Fee, int EtaMinutes, string EtaLabel, List<CheckoutBlock> Blocked)> DeliveryForAsync(
         Guid userId, CheckoutRequest req, Catalog.Store store, CancellationToken ct)
@@ -426,16 +427,13 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         }
         var distanceKm = CatalogEndpoints.HaversineKm(
             store.Latitude, store.Longitude, address.Latitude.Value, address.Longitude.Value);
-        var fee = distanceKm switch
-        {
-            <= Zone1MaxKm => FeeZone1,
-            <= Zone2MaxKm => FeeZone2,
-            _ => (decimal?)null,
-        };
+        var fee = await zones.GetFeeAsync(store.Id, distanceKm, ct);
         if (fee is null)
         {
+            var maxKm = await zones.GetMaxKmAsync(store.Id, ct);
+            var limit = maxKm is null ? "sem área de entrega configurada" : $"limite {maxKm.Value:F0} km";
             blocked.Add(new CheckoutBlock("out_of_delivery_area",
-                $"Endereço a {distanceKm:F1} km da loja — fora da área de entrega (limite 6 km). Retirada na loja continua disponível."));
+                $"Endereço a {distanceKm:F1} km da loja — fora da área de entrega ({limit}). Retirada na loja continua disponível."));
             return (0m, DeliveryEtaMinutes, "40–60 min", blocked);
         }
         return (fee.Value, DeliveryEtaMinutes, "40–60 min", blocked);
@@ -479,6 +477,25 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         var prefix = DateTimeOffset.UtcNow.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
         var count = await db.Orders.CountAsync(o => o.Number.StartsWith(prefix), ct);
         return $"{prefix}-{(count + 1):D4}";
+    }
+
+    /// <summary>
+    /// Código de retirada de 4 dígitos (S4, US-603): 1000–9999, único entre os
+    /// pedidos de retirada ainda ativos (não terminais). Colisão é improvável
+    /// (9000 códigos); após 20 tentativas usa um derivado de Guid.
+    /// </summary>
+    private async Task<string> NewPickupCodeAsync(CancellationToken ct)
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            var code = Random.Shared.Next(1000, 10000).ToString("D4", CultureInfo.InvariantCulture);
+            var clash = await db.Orders.AnyAsync(o => o.PickupCode == code
+                && o.Fulfillment == "pickup"
+                && !OrderStatuses.IsTerminal(o.Status), ct);
+            if (!clash) return code;
+        }
+        return (1000 + (Guid.NewGuid().GetHashCode() & 0x7FFFFFFF) % 9000)
+            .ToString("D4", CultureInfo.InvariantCulture);
     }
 
     private static string MapProviderStatus(string status) => status switch

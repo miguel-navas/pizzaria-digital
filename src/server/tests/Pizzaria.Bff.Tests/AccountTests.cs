@@ -44,6 +44,22 @@ public static class AccountTestHelpers
         return client;
     }
 
+    /// <summary>
+    /// Promove um usuário a um papel (S4, US-1002) direto no banco — é o
+    /// bootstrap de admin nos testes (a API não permite auto-promoção).
+    /// A autorização lê o papel do banco, então o access token já emitido
+    /// continua valendo após a promoção.
+    /// </summary>
+    public static async Task PromoteAsync(BffFactory f, Guid userId, string role, string? storeId = null)
+    {
+        using var scope = f.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.AppUsers.FirstAsync(u => u.Id == userId);
+        user.Role = role;
+        user.StoreId = storeId;
+        await db.SaveChangesAsync();
+    }
+
     public static async Task<JsonElement> PostAddressAsync(HttpClient client, object payload)
     {
         var res = await client.PostAsJsonAsync("/api/account/addresses", payload);
