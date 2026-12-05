@@ -1,0 +1,16 @@
+# Override de desenvolvimento — aplicado automaticamente pelo Compose
+# junto com docker-compose.yml (`docker compose up`).
+# Troca o web de produção (nginx) pelo Vite dev server com hot reload.
+services:
+  web:
+    build:
+      target: build
+    image: pizzaria-web-dev
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
+    ports:
+      - "${WEB_PORT:-3000}:5173"
+    volumes:
+      - ./apps/web:/app
+      - /app/node_modules
+    environment:
+      - VITE_API_URL=http://localhost:${BFF_PORT:-5000}

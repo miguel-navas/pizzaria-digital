@@ -1,0 +1,32 @@
+{
+  "background_color": "#ffffff",
+  "description": "Peça pizza online — retire no balcão ou receba em casa.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "/icons/icon-192.svg",
+      "type": "image/svg+xml"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/icons/icon-512.svg",
+      "type": "image/svg+xml"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/icons/icon-512-maskable.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "lang": "pt-BR",
+  "name": "Pizzaria Digital",
+  "orientation": "portrait-primary",
+  "scope": "/",
+  "short_name": "Pizzaria",
+  "start_url": "/",
+  "theme_color": "#b91c1c"
+}

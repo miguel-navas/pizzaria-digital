@@ -1,0 +1,29 @@
+# --- Segredos / ambiente ---
+.env
+.env.*
+!.env.example
+
+# --- .NET ---
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.userosscache
+*.sln.docstates
+
+# --- Node ---
+node_modules/
+dist/
+coverage/
+*.log
+npm-debug.log*
+
+# --- SO / editores ---
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+
+# --- Docker ---
+# (volumes são gerenciados pelo Compose; nada a ignorar aqui)

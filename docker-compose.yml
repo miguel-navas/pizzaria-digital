@@ -1,0 +1,67 @@
+# Pizzaria Digital — Docker Compose (Sprint S0)
+#
+# Serviços:
+#   db  — PostgreSQL 16 (dados em volume pgdata, healthcheck pg_isready)
+#   bff — BFF .NET 10 (build de src/server; Dockerfile mantido pelo
+#         workstream de backend — ver README, seção "Limitações conhecidas")
+#   web — PWA React servida por nginx, com proxy /api/ -> bff:5000
+#
+# Uso:
+#   cp .env.example .env        # ajuste as senhas/chaves
+#   docker compose up --build   # dev: o override abaixo já é aplicado
+#                               # automaticamente (hot reload do web)
+#   docker compose -f docker-compose.yml -f docker-compose.hml.yml up --build
+#                               # homologação (ver README)
+#
+# Esta VM não tem Docker daemon: o Compose foi revisado manualmente e NÃO
+# foi validado com `docker compose up` aqui. Validar no ambiente com Docker
+# antes de considerar a S0 "rodando".
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pizzaria}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pizzaria_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-pizzaria}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pizzaria} -d ${POSTGRES_DB:-pizzaria}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bff:
+    build:
+      context: ./src/server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:5000
+      ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-pizzaria};Username=${POSTGRES_USER:-pizzaria};Password=${POSTGRES_PASSWORD:-pizzaria_dev}
+      Jwt__Key: ${JWT_KEY:-dev-only-insecure-key-change-me-in-hml-prod}
+      Jwt__Issuer: ${JWT_ISSUER:-pizzaria-digital}
+      Jwt__Audience: ${JWT_AUDIENCE:-pizzaria-digital}
+    ports:
+      - "${BFF_PORT:-5000}:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    depends_on:
+      - bff
+
+volumes:
+  pgdata:

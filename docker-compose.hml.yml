@@ -1,0 +1,13 @@
+# Homologação (hml) — usar junto com o compose base:
+#   docker compose -f docker-compose.yml -f docker-compose.hml.yml up --build
+# Em hml NÃO se usa o override de dev (hot reload) e as credenciais DEVEM
+# vir de variáveis de ambiente/segredos do ambiente — nunca commitar .env.
+services:
+  bff:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Staging
+  web:
+    # Em hml o web roda a imagem de produção (nginx), sem override de dev.
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile

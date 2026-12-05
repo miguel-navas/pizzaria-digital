@@ -1,0 +1,225 @@
+using Microsoft.EntityFrameworkCore;
+using Pizzaria.Bff.Account;
+using Pizzaria.Bff.Carts;
+using Pizzaria.Bff.Catalog;
+using Pizzaria.Bff.Checkout;
+
+namespace Pizzaria.Bff.Infrastructure.Data;
+
+/// <summary>Mensagem do outbox transacional (US-004 / PIZ-17).</summary>
+public sealed class OutboxMessage
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Type { get; set; }
+    public required string Payload { get; set; } // JSON
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? PublishedAt { get; set; }
+    public int Attempts { get; set; }
+}
+
+/// <summary>Refresh token opaco persistido (US-003 / PIZ-16). Guarda-se apenas o hash SHA-256 do token.</summary>
+public sealed class RefreshToken
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string TokenHash { get; set; }
+    public required string UserId { get; set; }
+    public required Guid FamilyId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public string? ReplacedByTokenHash { get; set; }
+    public bool IsRevoked => RevokedAt is not null;
+    public bool IsExpired => DateTimeOffset.UtcNow >= ExpiresAt;
+    public bool IsActive => !IsRevoked && !IsExpired;
+}
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<Store> Stores => Set<Store>();
+    public DbSet<MenuItem> MenuItems => Set<MenuItem>();
+    public DbSet<AppUser> AppUsers => Set<AppUser>();
+    public DbSet<Address> Addresses => Set<Address>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<Product> Products => Set<Product>();
+    public DbSet<Cart> Carts => Set<Cart>();
+    public DbSet<CartItem> CartItems => Set<CartItem>();
+    public DbSet<Order> Orders => Set<Order>();
+    public DbSet<OrderItem> OrderItems => Set<OrderItem>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<ProcessedWebhook> ProcessedWebhooks => Set<ProcessedWebhook>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Type).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Payload).IsRequired();
+            e.HasIndex(x => x.PublishedAt);
+            e.HasIndex(x => x.CreatedAt);
+        });
+        modelBuilder.Entity<RefreshToken>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TokenHash).HasMaxLength(128).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.FamilyId);
+            e.Property(x => x.UserId).HasMaxLength(200).IsRequired();
+        });
+        // Conta do cliente (S1, US-101–US-103 / PIZ-21–PIZ-23).
+        modelBuilder.Entity<AppUser>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Email).HasMaxLength(320).IsRequired();
+            e.HasIndex(x => x.Email).IsUnique();
+            e.Property(x => x.Phone).HasMaxLength(30);
+            e.HasIndex(x => x.Phone).IsUnique();
+            e.Property(x => x.PasswordHash).HasMaxLength(200).IsRequired();
+            e.Property(x => x.AuthProvider).HasMaxLength(50).IsRequired();
+            e.Property(x => x.ExternalId).HasMaxLength(200);
+            e.Property(x => x.PreferredStoreId).HasMaxLength(50);
+        });
+        modelBuilder.Entity<Address>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.User).WithMany(u => u.Addresses).HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Label).HasMaxLength(100);
+            e.Property(x => x.Street).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Number).HasMaxLength(20);
+            e.Property(x => x.Complement).HasMaxLength(200);
+            e.Property(x => x.Neighborhood).HasMaxLength(200);
+            e.Property(x => x.City).HasMaxLength(200).IsRequired();
+            e.Property(x => x.State).HasMaxLength(50);
+            e.Property(x => x.ZipCode).HasMaxLength(20).IsRequired();
+            e.HasIndex(x => x.UserId);
+        });
+        modelBuilder.Entity<PasswordResetToken>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.User).WithMany(u => u.PasswordResetTokens).HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.TokenHash).HasMaxLength(128).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.ExpiresAt);
+        });
+        // Catálogo: lojas + cardápio (S1, US-201–US-204 / PIZ-24–PIZ-27).
+        modelBuilder.Entity<Store>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Address).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Hours).HasMaxLength(100).IsRequired();
+            e.HasData(CatalogSeed.Stores);
+        });
+        modelBuilder.Entity<MenuItem>(e =>
+        {
+            // Chave composta: os mesmos 3 itens demo existem nas 2 lojas.
+            e.HasKey(x => new { x.StoreId, x.Id });
+            e.HasOne(x => x.Store).WithMany(s => s.MenuItems).HasForeignKey(x => x.StoreId);
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Id).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Price).HasColumnType("decimal(10,2)");
+            e.Property(x => x.Category).HasMaxLength(50).IsRequired();
+            e.HasIndex(x => x.Category);
+            e.HasIndex(x => x.Available);
+            e.HasIndex(x => x.StoreId);
+            e.HasData(CatalogSeed.MenuItems);
+        });
+        // Carrinho (S2, US-301–US-304): produtos avulsos + carrinho/itens.
+        modelBuilder.Entity<Product>(e =>
+        {
+            // Chave composta: os mesmos 9 produtos demo existem nas 2 lojas.
+            e.HasKey(x => new { x.StoreId, x.Id });
+            e.HasOne(x => x.Store).WithMany().HasForeignKey(x => x.StoreId);
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Id).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(500).IsRequired();
+            e.Property(x => x.Price).HasColumnType("decimal(10,2)");
+            e.Property(x => x.Kind).HasMaxLength(50).IsRequired();
+            e.HasIndex(x => x.Kind);
+            e.HasIndex(x => x.Available);
+            e.HasIndex(x => x.StoreId);
+            e.HasData(ProductSeed.ProductsFor(CatalogSeed.Stores.Select(s => s.Id).ToArray()));
+        });
+        modelBuilder.Entity<Cart>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            // Um carrinho ativo por usuário+loja.
+            e.HasIndex(x => new { x.UserId, x.StoreId }).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.UpdatedAt);
+        });
+        modelBuilder.Entity<CartItem>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Cart).WithMany(c => c.Items).HasForeignKey(x => x.CartId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Kind).HasMaxLength(20).IsRequired();
+            e.Property(x => x.UnitPrice).HasColumnType("decimal(10,2)");
+            e.Property(x => x.Size).HasMaxLength(2);
+            e.Property(x => x.Dough).HasMaxLength(20);
+            e.Property(x => x.Crust).HasMaxLength(50);
+            e.Property(x => x.CrustName).HasMaxLength(100);
+            e.Property(x => x.ProductId).HasMaxLength(50);
+            e.Property(x => x.ProductName).HasMaxLength(200);
+            e.HasIndex(x => x.CartId);
+        });
+        // Checkout / pedidos (S3, US-402/US-501–US-504).
+        modelBuilder.Entity<Order>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Number).HasMaxLength(20).IsRequired();
+            e.HasIndex(x => x.Number);
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Fulfillment).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Subtotal).HasColumnType("decimal(10,2)");
+            e.Property(x => x.DeliveryFee).HasColumnType("decimal(10,2)");
+            e.Property(x => x.Total).HasColumnType("decimal(10,2)");
+            e.Property(x => x.EtaLabel).HasMaxLength(50).IsRequired();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.CreatedAt);
+        });
+        modelBuilder.Entity<OrderItem>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Order).WithMany(o => o.Items).HasForeignKey(x => x.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Description).HasMaxLength(500).IsRequired();
+            e.Property(x => x.UnitPrice).HasColumnType("decimal(10,2)");
+            e.HasIndex(x => x.OrderId);
+        });
+        modelBuilder.Entity<Payment>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Order).WithOne(o => o.Payment).HasForeignKey<Payment>(x => x.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Method).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            e.Property(x => x.MercadoPagoPaymentId).HasMaxLength(100);
+            e.HasIndex(x => x.MercadoPagoPaymentId);
+            e.Property(x => x.ChangeFor).HasColumnType("decimal(10,2)");
+            e.Property(x => x.CardLastFour).HasMaxLength(4);
+            e.HasIndex(x => x.OrderId).IsUnique();
+        });
+        modelBuilder.Entity<ProcessedWebhook>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.MercadoPagoPaymentId).HasMaxLength(100).IsRequired();
+            // Unicidade = idempotência do webhook (US-503).
+            e.HasIndex(x => x.MercadoPagoPaymentId).IsUnique();
+            e.Property(x => x.Result).HasMaxLength(50).IsRequired();
+            e.HasIndex(x => x.ReceivedAt);
+        });
+    }
+}
