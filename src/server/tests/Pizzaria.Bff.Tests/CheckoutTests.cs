@@ -213,7 +213,7 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
         Assert.Equal("awaiting_payment", body.GetProperty("status").GetString());
         Assert.Equal(49.90m, body.GetProperty("subtotal").GetDecimal());
         Assert.Equal(5.00m, body.GetProperty("deliveryFee").GetDecimal());
-        Assert.Equal(59.90m, body.GetProperty("total").GetDecimal());
+        Assert.Equal(54.90m, body.GetProperty("total").GetDecimal());
         Assert.Matches(@"^\d{8}-\d{4}$", body.GetProperty("number").GetString());
         var payment = body.GetProperty("payment");
         Assert.Equal("pix", payment.GetProperty("method").GetString());
