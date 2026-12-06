@@ -98,7 +98,9 @@ public static class KdsEndpoints
                 order = ToKdsDto(order!),
                 dispatch = dispatch is null ? null : new
                 {
-                    dispatch.Partner, dispatch.TrackingCode, dispatch.Status,
+                    dispatch.Partner,
+                    dispatch.TrackingCode,
+                    dispatch.Status,
                 },
             });
         });

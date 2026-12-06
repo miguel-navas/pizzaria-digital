@@ -45,7 +45,11 @@ public sealed class Sprint4Tests : IClassFixture<BffFactory>
     {
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId, kind = "pizza", flavorIds = new[] { flavor }, size = "M", quantity = 1,
+            storeId,
+            kind = "pizza",
+            flavorIds = new[] { flavor },
+            size = "M",
+            quantity = 1,
         });
         res.EnsureSuccessStatusCode();
     }
@@ -54,9 +58,14 @@ public sealed class Sprint4Tests : IClassFixture<BffFactory>
     {
         var res = await c.PostAsJsonAsync("/api/account/addresses", new
         {
-            label = "Casa", street = "Rua das Flores, 100", number = "100",
-            city = "São Paulo", state = "SP", zipCode = "01000-000",
-            latitude = lat, longitude = lng,
+            label = "Casa",
+            street = "Rua das Flores, 100",
+            number = "100",
+            city = "São Paulo",
+            state = "SP",
+            zipCode = "01000-000",
+            latitude = lat,
+            longitude = lng,
         });
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -449,15 +458,22 @@ public sealed class Sprint4Tests : IClassFixture<BffFactory>
 
         var denied = await customer.PostAsJsonAsync("/api/admin/stores/centro/menu", new
         {
-            id = "quatro-queijos", name = "Quatro Queijos", description = "Quatro queijos.",
-            price = 64.90m, category = "salgada",
+            id = "quatro-queijos",
+            name = "Quatro Queijos",
+            description = "Quatro queijos.",
+            price = 64.90m,
+            category = "salgada",
         });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
 
         var created = await admin.PostAsJsonAsync("/api/admin/stores/centro/menu", new
         {
-            id = "quatro-queijos", name = "Quatro Queijos", description = "Mussarela, gorgonzola, parmesão e catupiry.",
-            price = 64.90m, category = "salgada", ingredients = new[] { "mussarela", "gorgonzola" },
+            id = "quatro-queijos",
+            name = "Quatro Queijos",
+            description = "Mussarela, gorgonzola, parmesão e catupiry.",
+            price = 64.90m,
+            category = "salgada",
+            ingredients = new[] { "mussarela", "gorgonzola" },
         });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var item = await created.Content.ReadFromJsonAsync<JsonElement>();
@@ -476,15 +492,21 @@ public sealed class Sprint4Tests : IClassFixture<BffFactory>
         var storeAdmin = await AdminClientAsync(_f, role: "store_admin", storeId: "centro");
         var ok = await storeAdmin.PostAsJsonAsync("/api/admin/stores/centro/menu", new
         {
-            id = "do-centro", name = "Só Centro", description = "Item do centro.",
-            price = 10.00m, category = "salgada",
+            id = "do-centro",
+            name = "Só Centro",
+            description = "Item do centro.",
+            price = 10.00m,
+            category = "salgada",
         });
         Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
 
         var other = await storeAdmin.PostAsJsonAsync("/api/admin/stores/jardins/menu", new
         {
-            id = "do-jardins", name = "Só Jardins", description = "Item de jardins.",
-            price = 10.00m, category = "salgada",
+            id = "do-jardins",
+            name = "Só Jardins",
+            description = "Item de jardins.",
+            price = 10.00m,
+            category = "salgada",
         });
         Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
 
@@ -501,8 +523,11 @@ public sealed class Sprint4Tests : IClassFixture<BffFactory>
 
         var bad = await admin.PostAsJsonAsync("/api/admin/stores/centro/promotions", new
         {
-            name = "Impossível", discountType = "percent", discountValue = 150,
-            validFrom = now, validTo = now.AddDays(1),
+            name = "Impossível",
+            discountType = "percent",
+            discountValue = 150,
+            validFrom = now,
+            validTo = now.AddDays(1),
         });
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         var badBody = await bad.Content.ReadFromJsonAsync<JsonElement>();
@@ -510,8 +535,12 @@ public sealed class Sprint4Tests : IClassFixture<BffFactory>
 
         var created = await admin.PostAsJsonAsync("/api/admin/stores/centro/promotions", new
         {
-            name = "Terça 10%", description = "10% às terças.", discountType = "percent",
-            discountValue = 10, validFrom = now.AddHours(-1), validTo = now.AddDays(7),
+            name = "Terça 10%",
+            description = "10% às terças.",
+            discountType = "percent",
+            discountValue = 10,
+            validFrom = now.AddHours(-1),
+            validTo = now.AddDays(7),
         });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var promo = await created.Content.ReadFromJsonAsync<JsonElement>();
@@ -634,7 +663,11 @@ public sealed class Sprint4ZoneMutationTests : IClassFixture<BffFactory>
         var admin = await AdminClientAsync(_f);
         await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M", quantity = 1,
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
+            quantity = 1,
         });
         var addressId = await CreateAddressAsync(c, lat: -23.6225, lng: -46.6333); // ~8 km da loja centro
 
@@ -645,7 +678,10 @@ public sealed class Sprint4ZoneMutationTests : IClassFixture<BffFactory>
 
         var created = await admin.PostAsJsonAsync("/api/admin/stores/centro/delivery-zones", new
         {
-            minKm = 6.0, maxKm = 10.0, fee = 12.00m, active = true,
+            minKm = 6.0,
+            maxKm = 10.0,
+            fee = 12.00m,
+            active = true,
         });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
 
@@ -662,7 +698,10 @@ public sealed class Sprint4ZoneMutationTests : IClassFixture<BffFactory>
 
         var overlap = await admin.PostAsJsonAsync("/api/admin/stores/centro/delivery-zones", new
         {
-            minKm = 2.0, maxKm = 4.0, fee = 7.00m, active = true,
+            minKm = 2.0,
+            maxKm = 4.0,
+            fee = 7.00m,
+            active = true,
         });
         Assert.Equal(HttpStatusCode.BadRequest, overlap.StatusCode);
         var overlapBody = await overlap.Content.ReadFromJsonAsync<JsonElement>();
@@ -670,13 +709,19 @@ public sealed class Sprint4ZoneMutationTests : IClassFixture<BffFactory>
 
         var invalid = await admin.PostAsJsonAsync("/api/admin/stores/centro/delivery-zones", new
         {
-            minKm = 5.0, maxKm = 5.0, fee = 7.00m, active = true,
+            minKm = 5.0,
+            maxKm = 5.0,
+            fee = 7.00m,
+            active = true,
         });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
         var denied = await customer.PostAsJsonAsync("/api/admin/stores/centro/delivery-zones", new
         {
-            minKm = 6.0, maxKm = 10.0, fee = 12.00m, active = true,
+            minKm = 6.0,
+            maxKm = 10.0,
+            fee = 12.00m,
+            active = true,
         });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
@@ -688,7 +733,11 @@ public sealed class Sprint4ZoneMutationTests : IClassFixture<BffFactory>
         var admin = await AdminClientAsync(_f);
         await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M", quantity = 1,
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
+            quantity = 1,
         });
         var addressId = await CreateAddressAsync(c, lat: -23.5910, lng: -46.6333); // ~4,5 km (zona 3–6)
 
@@ -720,9 +769,14 @@ public sealed class Sprint4ZoneMutationTests : IClassFixture<BffFactory>
     {
         var res = await c.PostAsJsonAsync("/api/account/addresses", new
         {
-            label = "Casa", street = "Rua Longe, 100", number = "100",
-            city = "São Paulo", state = "SP", zipCode = "01000-000",
-            latitude = lat, longitude = lng,
+            label = "Casa",
+            street = "Rua Longe, 100",
+            number = "100",
+            city = "São Paulo",
+            state = "SP",
+            zipCode = "01000-000",
+            latitude = lat,
+            longitude = lng,
         });
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -768,7 +822,11 @@ public sealed class Sprint4PriceMutationTests : IClassFixture<BffFactory>
             AccountTestHelpers.Authed(c, user.Access);
             var add = await c.PostAsJsonAsync("/api/cart/items", new
             {
-                storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M", quantity = 1,
+                storeId = "centro",
+                kind = "pizza",
+                flavorIds = new[] { "margherita" },
+                size = "M",
+                quantity = 1,
             });
             add.EnsureSuccessStatusCode();
             var preview = await c.PostAsJsonAsync("/api/checkout/preview",

@@ -300,7 +300,10 @@ public sealed class CartTests : IClassFixture<BffFactory>
         var c = await AuthedClientAsync(_f);
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "inexistente", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M",
+            storeId = "inexistente",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
         });
         Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -314,7 +317,10 @@ public sealed class CartTests : IClassFixture<BffFactory>
         await AddPizzaAsync(c, ["margherita"], "M", storeId: "centro");
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "jardins", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M",
+            storeId = "jardins",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
         });
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -327,7 +333,10 @@ public sealed class CartTests : IClassFixture<BffFactory>
         var c = _f.CreateClient();
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M",
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
         });
         Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
     }
@@ -367,7 +376,11 @@ public sealed class CartTests : IClassFixture<BffFactory>
         var c = await AuthedClientAsync(_f);
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M", quantity,
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
+            quantity,
         });
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -585,7 +598,11 @@ public sealed class CartAvailabilityTests : IClassFixture<BffFactory>
         {
             var res = await c.PostAsJsonAsync("/api/cart/items", new
             {
-                storeId = "centro", kind = "pizza", flavorIds = new[] { "calabresa" }, size = "M", quantity = 1,
+                storeId = "centro",
+                kind = "pizza",
+                flavorIds = new[] { "calabresa" },
+                size = "M",
+                quantity = 1,
             });
             Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
             var body = await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -594,7 +611,11 @@ public sealed class CartAvailabilityTests : IClassFixture<BffFactory>
             // Meio a meio com o sabor pausado também falha.
             var half = await c.PostAsJsonAsync("/api/cart/items", new
             {
-                storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita", "calabresa" }, size = "M", quantity = 1,
+                storeId = "centro",
+                kind = "pizza",
+                flavorIds = new[] { "margherita", "calabresa" },
+                size = "M",
+                quantity = 1,
             });
             Assert.Equal(HttpStatusCode.BadRequest, half.StatusCode);
         }
@@ -609,7 +630,11 @@ public sealed class CartAvailabilityTests : IClassFixture<BffFactory>
         // Reativada: entra no carrinho com o preço do servidor.
         var ok = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "calabresa" }, size = "M", quantity = 1,
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "calabresa" },
+            size = "M",
+            quantity = 1,
         });
         Assert.Equal(HttpStatusCode.Created, ok.StatusCode);
         var okBody = await ok.Content.ReadFromJsonAsync<JsonElement>();

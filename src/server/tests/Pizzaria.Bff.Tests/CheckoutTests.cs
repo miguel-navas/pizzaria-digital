@@ -37,7 +37,11 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
     {
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId, kind = "pizza", flavorIds = flavors, size, quantity,
+            storeId,
+            kind = "pizza",
+            flavorIds = flavors,
+            size,
+            quantity,
         });
         res.EnsureSuccessStatusCode();
         return await res.Content.ReadFromJsonAsync<JsonElement>();
@@ -47,7 +51,10 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
     {
         var res = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "product", productId, quantity,
+            storeId = "centro",
+            kind = "product",
+            productId,
+            quantity,
         });
         res.EnsureSuccessStatusCode();
     }
@@ -228,7 +235,9 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
 
         var (res, body) = await CreateOrderAsync(c, new
         {
-            fulfillment = "pickup", paymentMethod = "card", cardToken = "tok_aprovado_teste",
+            fulfillment = "pickup",
+            paymentMethod = "card",
+            cardToken = "tok_aprovado_teste",
         });
 
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
@@ -257,7 +266,9 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
 
         var (res, body) = await CreateOrderAsync(c, new
         {
-            fulfillment = "pickup", paymentMethod = "card", cardToken = "tok_rejected",
+            fulfillment = "pickup",
+            paymentMethod = "card",
+            cardToken = "tok_rejected",
         });
 
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
@@ -273,7 +284,9 @@ public sealed class CheckoutTests : IClassFixture<BffFactory>
 
         var (res, body) = await CreateOrderAsync(c, new
         {
-            fulfillment = "pickup", paymentMethod = "cash_on_delivery", changeFor = 100.00m,
+            fulfillment = "pickup",
+            paymentMethod = "cash_on_delivery",
+            changeFor = 100.00m,
         });
 
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
@@ -484,7 +497,11 @@ public sealed class CheckoutBlockingTests : IClassFixture<BffFactory>
         var c = await AuthedClientAsync(_f);
         var add = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "calabresa" }, size = "M", quantity = 1,
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "calabresa" },
+            size = "M",
+            quantity = 1,
         });
         add.EnsureSuccessStatusCode();
 
@@ -519,7 +536,11 @@ public sealed class CheckoutBlockingTests : IClassFixture<BffFactory>
         var c = await AuthedClientAsync(_f);
         var add = await c.PostAsJsonAsync("/api/cart/items", new
         {
-            storeId = "centro", kind = "pizza", flavorIds = new[] { "margherita" }, size = "M", quantity = 1,
+            storeId = "centro",
+            kind = "pizza",
+            flavorIds = new[] { "margherita" },
+            size = "M",
+            quantity = 1,
         });
         add.EnsureSuccessStatusCode();
 

@@ -225,8 +225,13 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
             Type = "OrderCreated",
             Payload = JsonSerializer.Serialize(new
             {
-                orderId = order.Id, number = order.Number, userId, storeId = order.StoreId,
-                fulfillment, status = order.Status, total,
+                orderId = order.Id,
+                number = order.Number,
+                userId,
+                storeId = order.StoreId,
+                fulfillment,
+                status = order.Status,
+                total,
             }),
         });
         // Carrinho consumido na criação do pedido (o pedido guarda snapshot).
@@ -277,7 +282,7 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         if (provider is null)
         {
             db.ProcessedWebhooks.Add(new ProcessedWebhook
-                { MercadoPagoPaymentId = paymentId, Result = "payment_not_found" });
+            { MercadoPagoPaymentId = paymentId, Result = "payment_not_found" });
             await db.SaveChangesAsync(ct);
             logger.LogWarning("Webhook MP: pagamento {PaymentId} não encontrado no provedor", paymentId);
             return ("payment_not_found", 200);
@@ -288,7 +293,7 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         if (payment is null || payment.Order is null)
         {
             db.ProcessedWebhooks.Add(new ProcessedWebhook
-                { MercadoPagoPaymentId = paymentId, Result = "unknown_payment" });
+            { MercadoPagoPaymentId = paymentId, Result = "unknown_payment" });
             await db.SaveChangesAsync(ct);
             logger.LogWarning("Webhook MP: pagamento {PaymentId} ({Status}) sem pedido neste BFF", paymentId, provider.Status);
             return ("unknown_payment", 200);
@@ -309,7 +314,9 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
                     Type = "OrderPaid",
                     Payload = JsonSerializer.Serialize(new
                     {
-                        orderId = order.Id, number = order.Number, paymentId = payment.MercadoPagoPaymentId,
+                        orderId = order.Id,
+                        number = order.Number,
+                        paymentId = payment.MercadoPagoPaymentId,
                         method = payment.Method,
                     }),
                 });
@@ -340,7 +347,7 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         }
 
         db.ProcessedWebhooks.Add(new ProcessedWebhook
-            { MercadoPagoPaymentId = paymentId, OrderId = order.Id, Result = result });
+        { MercadoPagoPaymentId = paymentId, OrderId = order.Id, Result = result });
         await db.SaveChangesAsync(ct);
         return (result, 200);
     }

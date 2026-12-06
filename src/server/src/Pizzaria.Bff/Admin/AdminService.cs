@@ -47,8 +47,13 @@ public sealed class AdminService(AppDbContext db)
             return (null, new AdminError("menu_item_already_exists", 400, $"Já existe um item '{slug}' nesta loja."));
         var item = new MenuItem
         {
-            StoreId = storeId, Id = slug, Name = name.Trim(), Description = description.Trim(),
-            Price = price, Category = category.ToLowerInvariant(), Available = true,
+            StoreId = storeId,
+            Id = slug,
+            Name = name.Trim(),
+            Description = description.Trim(),
+            Price = price,
+            Category = category.ToLowerInvariant(),
+            Available = true,
             Ingredients = ingredients?.Select(i => i.Trim()).Where(i => i.Length > 0).ToList() ?? [],
         };
         db.MenuItems.Add(item);
@@ -128,8 +133,13 @@ public sealed class AdminService(AppDbContext db)
             return (null, new AdminError("product_already_exists", 400, $"Já existe um produto '{slug}' nesta loja."));
         var product = new Product
         {
-            StoreId = storeId, Id = slug, Name = name.Trim(), Description = description.Trim(),
-            Price = price, Kind = kind.ToLowerInvariant(), Available = true,
+            StoreId = storeId,
+            Id = slug,
+            Name = name.Trim(),
+            Description = description.Trim(),
+            Price = price,
+            Kind = kind.ToLowerInvariant(),
+            Available = true,
         };
         db.Products.Add(product);
         await db.SaveChangesAsync(ct);
@@ -188,9 +198,14 @@ public sealed class AdminService(AppDbContext db)
         if (shape is not null) return (null, shape);
         var promo = new Promotion
         {
-            StoreId = storeId, Name = name.Trim(), Description = description?.Trim(),
-            DiscountType = discountType.ToLowerInvariant(), DiscountValue = discountValue,
-            ValidFrom = validFrom, ValidTo = validTo, Active = active,
+            StoreId = storeId,
+            Name = name.Trim(),
+            Description = description?.Trim(),
+            DiscountType = discountType.ToLowerInvariant(),
+            DiscountValue = discountValue,
+            ValidFrom = validFrom,
+            ValidTo = validTo,
+            Active = active,
         };
         db.Promotions.Add(promo);
         await db.SaveChangesAsync(ct);

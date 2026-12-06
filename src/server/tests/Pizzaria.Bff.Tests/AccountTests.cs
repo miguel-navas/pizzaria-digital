@@ -496,9 +496,14 @@ public sealed class AddressTests : IClassFixture<BffFactory>
         var first = await AccountTestHelpers.PostAddressAsync(c, AccountTestHelpers.AddressPayload(label: "Casa"));
         var payload2 = new
         {
-            label = "Trabalho", street = "Av. Paulista, 1000", number = "1000",
-            neighborhood = "Bela Vista", city = "São Paulo", state = "SP",
-            zipCode = "01310-100", isDefault = true,
+            label = "Trabalho",
+            street = "Av. Paulista, 1000",
+            number = "1000",
+            neighborhood = "Bela Vista",
+            city = "São Paulo",
+            state = "SP",
+            zipCode = "01310-100",
+            isDefault = true,
         };
         var second = await AccountTestHelpers.PostAddressAsync(c, payload2);
         Assert.True(second.GetProperty("isDefault").GetBoolean());
@@ -561,7 +566,10 @@ public sealed class AddressTests : IClassFixture<BffFactory>
         var first = await AccountTestHelpers.PostAddressAsync(c, AccountTestHelpers.AddressPayload(label: "Casa"));
         var second = await AccountTestHelpers.PostAddressAsync(c, new
         {
-            label = "Trabalho", street = "Av. Paulista, 1000", city = "São Paulo", zipCode = "01310-100",
+            label = "Trabalho",
+            street = "Av. Paulista, 1000",
+            city = "São Paulo",
+            zipCode = "01310-100",
         });
         // O primeiro é o padrão; exclui-lo promove o segundo (único restante).
         var del = await c.DeleteAsync($"/api/account/addresses/{first.GetProperty("id").GetString()}");
@@ -581,7 +589,10 @@ public sealed class AddressTests : IClassFixture<BffFactory>
         var first = await AccountTestHelpers.PostAddressAsync(c, AccountTestHelpers.AddressPayload(label: "Casa"));
         var second = await AccountTestHelpers.PostAddressAsync(c, new
         {
-            label = "Trabalho", street = "Av. Paulista, 1000", city = "São Paulo", zipCode = "01310-100",
+            label = "Trabalho",
+            street = "Av. Paulista, 1000",
+            city = "São Paulo",
+            zipCode = "01310-100",
         });
         var res = await c.PostAsync($"/api/account/addresses/{second.GetProperty("id").GetString()}/default", null);
         res.EnsureSuccessStatusCode();

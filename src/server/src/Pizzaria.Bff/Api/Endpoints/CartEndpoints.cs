@@ -111,7 +111,7 @@ public static class CartEndpoints
             {
                 storeId = store.Id,
                 sizes = PizzaPricing.Sizes.Select(s => new
-                    { id = s.Id, slices = s.Slices, serves = s.Serves, factor = s.Factor }),
+                { id = s.Id, slices = s.Slices, serves = s.Serves, factor = s.Factor }),
                 doughs = PizzaPricing.Doughs,
                 crusts = PizzaPricing.Crusts.Select(c => new
                 {
@@ -119,7 +119,9 @@ public static class CartEndpoints
                     name = c.Name,
                     surchargeBySize = new Dictionary<string, decimal>
                     {
-                        ["P"] = c.SurchargeP, ["M"] = c.SurchargeM, ["G"] = c.SurchargeG,
+                        ["P"] = c.SurchargeP,
+                        ["M"] = c.SurchargeM,
+                        ["G"] = c.SurchargeG,
                     },
                 }),
                 extras = PizzaPricing.Extras.Select(e => new { id = e.Id, name = e.Name, price = e.Price }),
