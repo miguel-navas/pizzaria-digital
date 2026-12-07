@@ -25,6 +25,9 @@ public sealed record AdminError(string Code, int StatusCode, string Detail);
 /// </summary>
 public sealed class AdminService(AppDbContext db)
 {
+    /// <summary>Kinds de produto avulso — também são categorias válidas de promoção (S5, US-801).</summary>
+    private static readonly string[] ProductKinds = ["bebida", "entrada", "sobremesa"];
+
     // --- Cardápio (MenuItem) ---
 
     public Task<List<MenuItem>> ListMenuAsync(string storeId, CancellationToken ct) =>
@@ -127,7 +130,7 @@ public sealed class AdminService(AppDbContext db)
             return (null, new AdminError("invalid_request", 400, "name deve ter ao menos 2 caracteres."));
         if (price < 0)
             return (null, new AdminError("invalid_request", 400, "price não pode ser negativo."));
-        if (!new[] { "bebida", "entrada", "sobremesa" }.Contains(kind, StringComparer.OrdinalIgnoreCase))
+        if (!ProductKinds.Contains(kind, StringComparer.OrdinalIgnoreCase))
             return (null, new AdminError("invalid_kind", 400, "kind inválido (válidos: bebida, entrada, sobremesa)."));
         var slug = string.IsNullOrWhiteSpace(id) ? Slugify(name) : Slugify(id);
         if (await db.Products.AnyAsync(p => p.StoreId == storeId && p.Id == slug, ct))
@@ -157,7 +160,7 @@ public sealed class AdminService(AppDbContext db)
             return (null, new AdminError("product_not_found", 404, $"Produto '{productId}' não encontrado nesta loja."));
         if (price is not null && price.Value < 0)
             return (null, new AdminError("invalid_request", 400, "price não pode ser negativo."));
-        if (kind is not null && !new[] { "bebida", "entrada", "sobremesa" }.Contains(kind, StringComparer.OrdinalIgnoreCase))
+        if (kind is not null && !ProductKinds.Contains(kind, StringComparer.OrdinalIgnoreCase))
             return (null, new AdminError("invalid_kind", 400, "kind inválido (válidos: bebida, entrada, sobremesa)."));
         if (name is not null) product.Name = name.Trim();
         if (description is not null) product.Description = description.Trim();
@@ -380,7 +383,11 @@ public sealed class AdminService(AppDbContext db)
         return null;
     }
 
-    /// <summary>Valida o escopo da promoção automática (S5, US-801): Size só P/M/G; Weekdays só 0–6.</summary>
+    /// <summary>
+    /// Valida o escopo da promoção automática (S5, US-801): Size só P/M/G; Weekdays só 0–6;
+    /// Category aceita categoria de pizza (salgada/doce/vegetariana) ou kind de produto
+    /// (bebida/entrada/sobremesa) — o motor casa Category com o Kind do produto avulso.
+    /// </summary>
     private static AdminError? ValidatePromotionScope(string? weekdays, string? size, string? category)
     {
         if (!string.IsNullOrWhiteSpace(size)
@@ -395,9 +402,10 @@ public sealed class AdminService(AppDbContext db)
                     "weekdays inválido: use dias 0–6 separados por vírgula (0=domingo).");
         }
         if (!string.IsNullOrWhiteSpace(category)
-            && !CatalogEndpoints.Categories.Contains(category.Trim(), StringComparer.OrdinalIgnoreCase))
+            && !CatalogEndpoints.Categories.Contains(category.Trim(), StringComparer.OrdinalIgnoreCase)
+            && !ProductKinds.Contains(category.Trim(), StringComparer.OrdinalIgnoreCase))
             return new AdminError("invalid_category", 400,
-                $"category inválida: {category} (válidas: {string.Join(", ", CatalogEndpoints.Categories)}).");
+                $"category inválida: {category} (válidas: {string.Join(", ", CatalogEndpoints.Categories.Concat(ProductKinds))}).");
         return null;
     }
 
