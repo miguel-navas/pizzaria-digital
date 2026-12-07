@@ -7,7 +7,9 @@ services:
       target: build
     image: pizzaria-web-dev
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
-    ports:
+    # !override: sem ele o Compose SOMARIA esta porta à do arquivo base
+    # (3000:80 + 3000:5173) e o web falharia com "port is already allocated".
+    ports: !override
       - "${WEB_PORT:-3000}:5173"
     volumes:
       - ./apps/web:/app

@@ -13,9 +13,12 @@
 #   docker compose -f docker-compose.yml -f docker-compose.hml.yml up --build
 #                               # homologação (ver README)
 #
-# Esta VM não tem Docker daemon: o Compose foi revisado manualmente e NÃO
-# foi validado com `docker compose up` aqui. Validar no ambiente com Docker
-# antes de considerar a S0 "rodando".
+# Validado com `docker compose up` no PC do Miguel (Docker Desktop) em
+# 2026-12-07: db Postgres 16 saudável, bff com provider Postgres, web no ar.
+# Duas correções dessa validação: (1) o override usa `ports: !override`
+# (sem ele o Compose somava as portas e o web falhava); (2) o bff define
+# Database__Provider=Postgres (sem ele o appsettings de Development
+# forçava InMemory e o Postgres subia sem uso).
 
 services:
   db:
@@ -42,6 +45,9 @@ services:
     restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      # Sem isto o appsettings de Development força Database Provider=InMemory
+      # e o Postgres do Compose subiria sem uso (validado 2026-12-07).
+      Database__Provider: Postgres
       ASPNETCORE_URLS: http://+:5000
       ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-pizzaria};Username=${POSTGRES_USER:-pizzaria};Password=${POSTGRES_PASSWORD:-pizzaria_dev}
       Jwt__Key: ${JWT_KEY:-dev-only-insecure-key-change-me-in-hml-prod}
