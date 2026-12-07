@@ -1178,14 +1178,15 @@ public sealed class Sprint6PeakTests : IClassFixture<BffFactory>
 }
 
 /// <summary>
-/// Testes dos relatórios da rede (S6, US-1005). Factory própria; cada teste
-/// isola seus pedidos com uma janela from/to ao redor da própria criação
-/// (os pedidos de outros testes da classe ficam fora da janela).
+/// Testes dos relatórios da rede (S6, US-1005). Cada teste cria sua própria
+/// BffFactory (banco InMemory isolado): os relatórios agregam por período e
+/// os testes da classe criam pedidos na mesma loja, então compartilhar o
+/// banco vazava pedidos de um teste p/ a janela de ±1 min do outro
+/// (CI run #8: 3 próprios + 1 vazado = 4). A janela from/to sozinha não
+/// isola — a ordem de execução dos testes não é garantida.
 /// </summary>
-public sealed class Sprint6ReportsTests : IClassFixture<BffFactory>
+public sealed class Sprint6ReportsTests
 {
-    private readonly BffFactory _f;
-    public Sprint6ReportsTests(BffFactory f) => _f = f;
 
     private static string Iso(DateTimeOffset dt) =>
         dt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) + "Z";
@@ -1287,8 +1288,9 @@ public sealed class Sprint6ReportsTests : IClassFixture<BffFactory>
     [Fact]
     public async Task Relatorios_vendas_e_resumo()
     {
-        var (c, _) = await CustomerClientAsync(_f);
-        var admin = await AdminClientAsync(_f);
+        using var f = new BffFactory();
+        var (c, _) = await CustomerClientAsync(f);
+        var admin = await AdminClientAsync(f);
         var before = DateTimeOffset.UtcNow.AddMinutes(-1);
         var addressId = await CreateAddressAsync(c);
 
@@ -1359,7 +1361,8 @@ public sealed class Sprint6ReportsTests : IClassFixture<BffFactory>
     [Fact]
     public async Task Relatorios_sem_dados_medias_null()
     {
-        var admin = await AdminClientAsync(_f);
+        using var f = new BffFactory();
+        var admin = await AdminClientAsync(f);
         var from = Iso(DateTimeOffset.UtcNow.AddDays(1));
         var to = Iso(DateTimeOffset.UtcNow.AddDays(2));
 
@@ -1382,8 +1385,9 @@ public sealed class Sprint6ReportsTests : IClassFixture<BffFactory>
     [Fact]
     public async Task Relatorios_escopo_store_admin_e_cliente_403()
     {
-        var (c, _) = await CustomerClientAsync(_f);
-        var admin = await AdminClientAsync(_f);
+        using var f = new BffFactory();
+        var (c, _) = await CustomerClientAsync(f);
+        var admin = await AdminClientAsync(f);
         var before = DateTimeOffset.UtcNow.AddMinutes(-1);
         await CompletePickupAsync(c, admin, "margherita");
         var after = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -1400,13 +1404,13 @@ public sealed class Sprint6ReportsTests : IClassFixture<BffFactory>
         Assert.Equal(1, net.GetProperty("byDay")[0].GetProperty("orders").GetInt32());
 
         // Store admin de jardins: storeId=centro é IGNORADO (forçado a jardins → vazio).
-        var jardinsAdmin = await AdminClientAsync(_f, "store_admin", "jardins");
+        var jardinsAdmin = await AdminClientAsync(f, "store_admin", "jardins");
         var forced = await (await jardinsAdmin.GetAsync($"/api/admin/reports/sales?storeId=centro&from={from}&to={to}"))
             .Content.ReadFromJsonAsync<JsonElement>();
         Assert.Empty(forced.GetProperty("byDay").EnumerateArray());
 
         // Store admin de centro: storeId=jardins é IGNORADO (forçado a centro → vê o pedido).
-        var centroAdmin = await AdminClientAsync(_f, "store_admin", "centro");
+        var centroAdmin = await AdminClientAsync(f, "store_admin", "centro");
         var forced2 = await (await centroAdmin.GetAsync($"/api/admin/reports/sales?storeId=jardins&from={from}&to={to}"))
             .Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(1, forced2.GetProperty("byDay")[0].GetProperty("orders").GetInt32());
