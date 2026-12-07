@@ -29,18 +29,21 @@ public static class CheckoutEndpoints
     // --- Requests ---
     public record CheckoutRequestDto(
         string? Fulfillment, Guid? AddressId, string? PaymentMethod, decimal? ChangeFor, string? CardToken,
-        string? CouponCode = null);
+        string? CouponCode = null, bool RedeemLoyalty = false);
 
-    // --- Responses (contrato S3 — o front implementa contra isto; campos S5 são ADITIVOS) ---
+    // --- Responses (contrato S3 — o front implementa contra isto; campos S5/S6 são ADITIVOS) ---
     public record PreviewItemDto(Guid CartItemId, string Description, int Quantity, decimal UnitPrice, decimal Total);
     public record BlockDto(string Code, string Detail);
-    /// <summary>Um desconto aplicado (S5, US-801/US-802): kind "promotion"|"coupon".</summary>
+    /// <summary>Um desconto aplicado (S5, US-801/US-802; S6, US-903: kind "loyalty").</summary>
     public record DiscountDto(string Kind, string Name, string? Code, decimal Amount);
+    /// <summary>Info do resgate de fidelidade no preview (S6, US-903).</summary>
+    public record LoyaltyRedemptionDto(int StampsUsed, string FlavorId, string FlavorName, string StoreId);
     public record PreviewDto(
         string StoreId, List<PreviewItemDto> Items, decimal Subtotal, decimal DeliveryFee, decimal Total,
         decimal MinOrder, bool MinOrderMet, int EtaMinutes, string EtaLabel, List<BlockDto> Blocked, bool CanCheckout,
         decimal PromotionDiscount = 0m, decimal CouponDiscount = 0m, decimal DiscountTotal = 0m,
-        List<DiscountDto>? Discounts = null);
+        List<DiscountDto>? Discounts = null, decimal LoyaltyDiscount = 0m,
+        LoyaltyRedemptionDto? LoyaltyRedemption = null);
 
     public record PaymentDto(
         string Method, string Status, string? PaymentId,
@@ -53,7 +56,8 @@ public static class CheckoutEndpoints
         string? AddressSnapshot, DateTimeOffset CreatedAt, List<OrderItemDto> Items, PaymentDto Payment,
         string? PickupCode = null,
         decimal PromotionDiscount = 0m, decimal CouponDiscount = 0m, decimal DiscountTotal = 0m,
-        List<DiscountDto>? Discounts = null, string? CouponCode = null, Guid? PromotionId = null);
+        List<DiscountDto>? Discounts = null, string? CouponCode = null, Guid? PromotionId = null,
+        decimal LoyaltyDiscount = 0m, Guid? LoyaltyRedemptionId = null);
     public record OrderSummaryDto(
         Guid OrderId, string Number, string Status, string StoreId, string Fulfillment,
         decimal Total, int EtaMinutes, string PaymentMethod, string PaymentStatus, DateTimeOffset CreatedAt);
@@ -62,7 +66,7 @@ public static class CheckoutEndpoints
         Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
     private static CheckoutRequest ToDomain(CheckoutRequestDto r) => new(
-        r.Fulfillment, r.AddressId, r.PaymentMethod, r.ChangeFor, r.CardToken, r.CouponCode);
+        r.Fulfillment, r.AddressId, r.PaymentMethod, r.ChangeFor, r.CardToken, r.CouponCode, r.RedeemLoyalty);
 
     private static PreviewDto ToPreviewDto(CheckoutPreview p) => new(
         p.StoreId,
@@ -70,7 +74,13 @@ public static class CheckoutEndpoints
         p.Subtotal, p.DeliveryFee, p.Total, p.MinOrder, p.MinOrderMet, p.EtaMinutes, p.EtaLabel,
         p.Blocked.Select(b => new BlockDto(b.Code, b.Detail)).ToList(), p.CanCheckout,
         p.PromotionDiscount, p.CouponDiscount, p.DiscountTotal,
-        (p.Discounts ?? []).Select(d => new DiscountDto(d.Kind, d.Name, d.Code, d.Amount)).ToList());
+        (p.Discounts ?? []).Select(d => new DiscountDto(d.Kind, d.Name, d.Code, d.Amount)).ToList(),
+        p.LoyaltyDiscount,
+        p.LoyaltyRedemption is null
+            ? null
+            : new LoyaltyRedemptionDto(
+                p.LoyaltyRedemption.StampsUsed, p.LoyaltyRedemption.FlavorId,
+                p.LoyaltyRedemption.FlavorName, p.LoyaltyRedemption.StoreId));
 
     private static PaymentDto ToPaymentDto(Payment p) => new(
         p.Method, p.Status, p.MercadoPagoPaymentId,
@@ -80,10 +90,10 @@ public static class CheckoutEndpoints
     /// DTO do pedido. PickupCode (S4, US-603) SÓ vai quando includePickupCode:
     /// detalhe do dono e telas de atendente/KDS. A lista de pedidos nunca traz
     /// o código (qualquer um com o token veria todos os códigos).
-    /// Descontos (S5, US-801/US-802): lidos do snapshot JSON do pedido
-    /// (DiscountsJson); pedidos antigos (sem snapshot) derivam a lista dos
-    /// campos escalares. discountTotal = promotionDiscount + couponDiscount
-    /// (frete grátis NÃO soma aqui — o DeliveryFee já vem zerado).
+    /// Descontos (S5, US-801/US-802; S6, US-903): lidos do snapshot JSON do
+    /// pedido (DiscountsJson); pedidos antigos (sem snapshot) derivam a lista
+    /// dos campos escalares. discountTotal = promotionDiscount + couponDiscount
+    /// + loyaltyDiscount (frete grátis NÃO soma aqui — o DeliveryFee já vem zerado).
     /// </summary>
     internal static OrderDto ToOrderDto(Order o, bool includePickupCode = false) => new(
         o.Id, o.Number, o.Status, o.StoreId, o.Fulfillment,
@@ -95,8 +105,8 @@ public static class CheckoutEndpoints
             ? new PaymentDto("", "pending", null, null, null, null, null, null)
             : ToPaymentDto(o.Payment),
         includePickupCode ? o.PickupCode : null,
-        o.PromotionDiscount, o.CouponDiscount, o.PromotionDiscount + o.CouponDiscount,
-        ReadDiscounts(o), o.CouponCode, o.PromotionId);
+        o.PromotionDiscount, o.CouponDiscount, o.PromotionDiscount + o.CouponDiscount + o.LoyaltyDiscount,
+        ReadDiscounts(o), o.CouponCode, o.PromotionId, o.LoyaltyDiscount, o.LoyaltyRedemptionId);
 
     private static List<DiscountDto> ReadDiscounts(Order o)
     {
@@ -106,7 +116,14 @@ public static class CheckoutEndpoints
             {
                 var parsed = JsonSerializer.Deserialize<List<DiscountDto>>(o.DiscountsJson,
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (parsed is not null) return parsed;
+                if (parsed is not null)
+                {
+                    // Pedido resgatado sem o snapshot de fidelidade (dado antigo):
+                    // completa a partir do escalar.
+                    if (o.LoyaltyDiscount > 0 && parsed.All(d => d.Kind != "loyalty"))
+                        parsed.Add(new DiscountDto("loyalty", "Pizza grátis (fidelidade)", null, o.LoyaltyDiscount));
+                    return parsed;
+                }
             }
             catch (JsonException)
             {
@@ -118,6 +135,8 @@ public static class CheckoutEndpoints
             discounts.Add(new DiscountDto("promotion", "Promoção automática", null, o.PromotionDiscount));
         if (o.CouponCode is not null)
             discounts.Add(new DiscountDto("coupon", o.CouponCode, o.CouponCode, o.CouponDiscount));
+        if (o.LoyaltyDiscount > 0)
+            discounts.Add(new DiscountDto("loyalty", "Pizza grátis (fidelidade)", null, o.LoyaltyDiscount));
         return discounts;
     }
 

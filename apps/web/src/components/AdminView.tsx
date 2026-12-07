@@ -31,6 +31,19 @@ import {
   type AdminMenuItem,
   type Promotion,
 } from '../lib/s4'
+import {
+  WEEKDAYS,
+  defaultReportRange,
+  emptyHoursJson,
+  fetchStoreHours,
+  friendlyS6Error,
+  getReportsSummary,
+  getSalesReport,
+  updateStoreHours,
+  type ReportsSummary,
+  type SalesReport,
+  type StoreHoursJson,
+} from '../lib/s6'
 
 const CATEGORY_LABELS: Record<MenuCategory, string> = {
   salgada: 'Salgada',
@@ -38,7 +51,7 @@ const CATEGORY_LABELS: Record<MenuCategory, string> = {
   vegetariana: 'Vegetariana',
 }
 
-type AdminTab = 'menu' | 'promotions'
+type AdminTab = 'menu' | 'promotions' | 'hours' | 'reports'
 
 /** Preço digitado como "49,90", "49.90" ou "1.234,56" → número em reais. */
 export function parsePriceInput(value: string): number | null {
@@ -94,6 +107,24 @@ export default function AdminView({ user, stores }: { user: User; stores: Store[
   const [promoBusy, setPromoBusy] = useState(false)
   const [promoFormError, setPromoFormError] = useState<string | null>(null)
 
+  // S6 — US-1004: horário da loja (aberto/fechado, pausa, texto e dias).
+  const [hoursOpen, setHoursOpen] = useState(true)
+  const [hoursPaused, setHoursPaused] = useState(false)
+  const [hoursText, setHoursText] = useState('')
+  const [hoursJson, setHoursJson] = useState<StoreHoursJson>(() => emptyHoursJson())
+  const [hoursLoading, setHoursLoading] = useState(false)
+  const [hoursError, setHoursError] = useState<string | null>(null)
+  const [hoursNotice, setHoursNotice] = useState<string | null>(null)
+  const [hoursBusy, setHoursBusy] = useState(false)
+
+  // S6 — US-1005: relatórios (resumo + vendas por dia/sabor/hora/loja).
+  const [reportRange, setReportRange] = useState(() => defaultReportRange())
+  const [reportStoreId, setReportStoreId] = useState<string>('')
+  const [reportSummary, setReportSummary] = useState<ReportsSummary | null>(null)
+  const [salesReport, setSalesReport] = useState<SalesReport | null>(null)
+  const [reportsLoading, setReportsLoading] = useState(false)
+  const [reportsError, setReportsError] = useState<string | null>(null)
+
   // Loja travada do admin da loja: se o usuário mudar, trava de novo.
   useEffect(() => {
     if (lockedStoreId) setStoreId(lockedStoreId)
@@ -125,6 +156,73 @@ export default function AdminView({ user, stores }: { user: User; stores: Store[
       .catch((err: unknown) => setPromosError(friendlyS4Error(err)))
       .finally(() => setPromosLoading(false))
   }, [storeId])
+
+  // S6 — US-1004: carrega o horário quando a aba é aberta. Sem horário
+  // cadastrado (404), usa o texto de horário da loja como ponto de partida.
+  useEffect(() => {
+    if (tab !== 'hours' || !storeId) return
+    let cancelled = false
+    setHoursLoading(true)
+    setHoursError(null)
+    const currentStore = stores.find((s) => s.id === storeId)
+    fetchStoreHours(storeId)
+      .then((hours) => {
+        if (cancelled) return
+        if (hours) {
+          setHoursOpen(hours.isOpen !== false)
+          setHoursPaused(hours.isPaused === true)
+          setHoursText(hours.hoursText ?? currentStore?.hours ?? '')
+          setHoursJson(hours.hoursJson ?? emptyHoursJson())
+        } else {
+          setHoursOpen(true)
+          setHoursPaused(false)
+          setHoursText(currentStore?.hours ?? '')
+          setHoursJson(emptyHoursJson())
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setHoursError(friendlyS6Error(err))
+      })
+      .finally(() => {
+        if (!cancelled) setHoursLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tab, storeId, stores])
+
+  // S6 — US-1005: relatórios do período, por loja (ou todas, p/ o admin
+  // da rede). Recarrega ao trocar de aba, loja ou período.
+  useEffect(() => {
+    if (tab !== 'reports') return
+    // Admin da loja sem loja travada: nada para relatar ainda.
+    if (isStoreAdmin && !storeId) return
+    let cancelled = false
+    setReportsLoading(true)
+    setReportsError(null)
+    // Admin da loja: sempre a própria loja. Admin da rede: a loja do
+    // filtro — vazio = todas as lojas.
+    const params = {
+      storeId: isStoreAdmin ? storeId || undefined : reportStoreId || undefined,
+      from: reportRange.from,
+      to: reportRange.to,
+    }
+    Promise.all([getReportsSummary(params), getSalesReport(params)])
+      .then(([summary, sales]) => {
+        if (cancelled) return
+        setReportSummary(summary)
+        setSalesReport(sales)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setReportsError(friendlyS6Error(err))
+      })
+      .finally(() => {
+        if (!cancelled) setReportsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tab, reportStoreId, storeId, reportRange])
 
   const store = stores.find((s) => s.id === storeId) ?? null
 
@@ -267,6 +365,38 @@ export default function AdminView({ user, stores }: { user: User; stores: Store[
       .finally(() => setPromoBusy(false))
   }
 
+  // S6 — US-1004: salva o horário da loja.
+  const handleSaveHours = () => {
+    if (!storeId) return
+    setHoursBusy(true)
+    setHoursError(null)
+    setHoursNotice(null)
+    updateStoreHours(storeId, {
+      isOpen: hoursOpen,
+      isPaused: hoursPaused,
+      hoursText: hoursText.trim(),
+      hoursJson,
+    })
+      .then(() => setHoursNotice('Horário da loja salvo.'))
+      .catch((err: unknown) => setHoursError(friendlyS6Error(err)))
+      .finally(() => setHoursBusy(false))
+  }
+
+  const handleToggleWeekday = (key: string, open: boolean) => {
+    setHoursJson((current) => ({
+      ...current,
+      [key]: open ? { open: '18:00', close: '23:00' } : null,
+    }))
+  }
+
+  const handleWeekdayTime = (key: string, field: 'open' | 'close', value: string) => {
+    setHoursJson((current) => {
+      const day = current[key]
+      if (!day) return current
+      return { ...current, [key]: { ...day, [field]: value } }
+    })
+  }
+
   return (
     <section className="admin" aria-label="Administração da loja">
       <h2>Administração da loja</h2>
@@ -305,6 +435,22 @@ export default function AdminView({ user, stores }: { user: User; stores: Store[
           onClick={() => setTab('promotions')}
         >
           Promoções
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === 'hours'}
+          className={tab === 'hours' ? 'filter-button active' : 'filter-button'}
+          onClick={() => setTab('hours')}
+        >
+          Horário da loja
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === 'reports'}
+          className={tab === 'reports' ? 'filter-button active' : 'filter-button'}
+          onClick={() => setTab('reports')}
+        >
+          Relatórios
         </button>
       </nav>
 
@@ -521,6 +667,293 @@ export default function AdminView({ user, stores }: { user: User; stores: Store[
               </button>
             )}
           </div>
+        </div>
+      )}
+      {tab === 'hours' && (
+        <div>
+          <h3>Horário da loja {store ? `— ${store.name}` : ''}</h3>
+          {hoursLoading && <p role="status">Carregando horário…</p>}
+          {hoursError && (
+            <p className="error-message" role="alert">
+              {hoursError}
+            </p>
+          )}
+          {hoursNotice && (
+            <p className="success-message" role="status">
+              {hoursNotice}
+            </p>
+          )}
+          {!hoursLoading && (
+            <div className="admin-form">
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={hoursOpen}
+                  onChange={(event) => setHoursOpen(event.target.checked)}
+                />
+                Loja aberta (dentro do horário de funcionamento)
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={hoursPaused}
+                  onChange={(event) => setHoursPaused(event.target.checked)}
+                />
+                Loja pausada (não aceita pedidos no momento)
+              </label>
+              <label>
+                Horário exibido aos clientes
+                <input
+                  type="text"
+                  value={hoursText}
+                  onChange={(event) => setHoursText(event.target.value)}
+                  placeholder="Ter–Dom, 18h às 23h"
+                />
+              </label>
+              <fieldset>
+                <legend>Horário por dia da semana</legend>
+                {WEEKDAYS.map((day) => {
+                  const dayHours = hoursJson[day.key] ?? null
+                  return (
+                    <div key={day.key} className="form-field">
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={dayHours !== null}
+                          onChange={(event) => handleToggleWeekday(day.key, event.target.checked)}
+                        />
+                        {day.label}
+                      </label>
+                      {dayHours && (
+                        <>
+                          <label>
+                            Abertura
+                            <input
+                              type="time"
+                              aria-label={`${day.label} — abertura`}
+                              value={dayHours.open}
+                              onChange={(event) =>
+                                handleWeekdayTime(day.key, 'open', event.target.value)
+                              }
+                            />
+                          </label>
+                          <label>
+                            Fechamento
+                            <input
+                              type="time"
+                              aria-label={`${day.label} — fechamento`}
+                              value={dayHours.close}
+                              onChange={(event) =>
+                                handleWeekdayTime(day.key, 'close', event.target.value)
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
+              </fieldset>
+              <button type="button" onClick={handleSaveHours} disabled={hoursBusy}>
+                {hoursBusy ? 'Salvando…' : 'Salvar horário'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'reports' && (
+        <div>
+          <h3>Relatórios {store ? `— ${store.name}` : ''}</h3>
+          <div className="admin-form">
+            {!isStoreAdmin && (
+              <label>
+                Loja
+                <select
+                  aria-label="Loja do relatório"
+                  value={reportStoreId}
+                  onChange={(event) => setReportStoreId(event.target.value)}
+                >
+                  <option value="">Todas as lojas</option>
+                  {stores.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              De
+              <input
+                type="date"
+                aria-label="Período — de"
+                value={reportRange.from}
+                onChange={(event) =>
+                  setReportRange((current) => ({ ...current, from: event.target.value }))
+                }
+              />
+            </label>
+            <label>
+              Até
+              <input
+                type="date"
+                aria-label="Período — até"
+                value={reportRange.to}
+                onChange={(event) =>
+                  setReportRange((current) => ({ ...current, to: event.target.value }))
+                }
+              />
+            </label>
+          </div>
+          {reportsLoading && <p role="status">Carregando relatórios…</p>}
+          {reportsError && (
+            <p className="error-message" role="alert">
+              {reportsError}
+            </p>
+          )}
+          {!reportsLoading && reportSummary && (
+            <>
+              <div className="report-cards" role="group" aria-label="Resumo do período">
+                <p data-testid="report-orders">Pedidos: {reportSummary.orders}</p>
+                <p data-testid="report-revenue">
+                  Receita: {formatPrice(reportSummary.revenue)}
+                </p>
+                <p data-testid="report-average-ticket">
+                  Ticket médio: {formatPrice(reportSummary.averageTicket)}
+                </p>
+                <p data-testid="report-avg-prep">
+                  Tempo médio de preparo:{' '}
+                  {reportSummary.avgPrepMinutes !== null &&
+                  reportSummary.avgPrepMinutes !== undefined
+                    ? `${reportSummary.avgPrepMinutes} min`
+                    : '—'}
+                </p>
+                <p data-testid="report-avg-delivery">
+                  Tempo médio de entrega:{' '}
+                  {reportSummary.avgDeliveryMinutes !== null &&
+                  reportSummary.avgDeliveryMinutes !== undefined
+                    ? `${reportSummary.avgDeliveryMinutes} min`
+                    : '—'}
+                </p>
+              </div>
+              {salesReport && (
+                <>
+                  <h4>Vendas por dia</h4>
+                  {salesReport.byDay.length === 0 ? (
+                    <p role="status">Sem vendas no período.</p>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Dia</th>
+                          <th>Pedidos</th>
+                          <th>Receita</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {salesReport.byDay.map((day) => {
+                          const max = Math.max(
+                            1,
+                            ...salesReport.byDay.map((d) => d.revenue),
+                          )
+                          const width = Math.max(2, Math.round((day.revenue / max) * 100))
+                          return (
+                            <tr key={day.date}>
+                              <td>{day.date}</td>
+                              <td>{day.orders}</td>
+                              <td>{formatPrice(day.revenue)}</td>
+                              <td>
+                                <div
+                                  data-testid="sales-bar"
+                                  aria-label={`Receita de ${day.date}: ${formatPrice(day.revenue)}`}
+                                  style={{
+                                    width: `${width}%`,
+                                    height: '12px',
+                                    background: '#c0392b',
+                                  }}
+                                />
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                  <h4>Vendas por sabor</h4>
+                  {salesReport.byFlavor.length === 0 ? (
+                    <p role="status">Sem vendas por sabor no período.</p>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Sabor</th>
+                          <th>Pedidos</th>
+                          <th>Receita</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {salesReport.byFlavor.map((row) => (
+                          <tr key={row.flavor}>
+                            <td>{row.flavor}</td>
+                            <td>{row.orders}</td>
+                            <td>{formatPrice(row.revenue)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  <h4>Vendas por hora</h4>
+                  {salesReport.byHour.length === 0 ? (
+                    <p role="status">Sem vendas por hora no período.</p>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Hora</th>
+                          <th>Pedidos</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {salesReport.byHour.map((row) => (
+                          <tr key={row.hour}>
+                            <td>{String(row.hour).padStart(2, '0')}h</td>
+                            <td>{row.orders}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  <h4>Vendas por loja</h4>
+                  {salesReport.byStore.length === 0 ? (
+                    <p role="status">Sem vendas por loja no período.</p>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Loja</th>
+                          <th>Pedidos</th>
+                          <th>Receita</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {salesReport.byStore.map((row) => (
+                          <tr key={row.storeId}>
+                            <td>
+                              {stores.find((s) => s.id === row.storeId)?.name ?? row.storeId}
+                            </td>
+                            <td>{row.orders}</td>
+                            <td>{formatPrice(row.revenue)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </>
+              )}
+            </>
+          )}
         </div>
       )}
     </section>

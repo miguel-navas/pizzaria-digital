@@ -64,6 +64,8 @@ builder.Services.AddScoped<PromotionEngine>();
 builder.Services.AddScoped<CouponService>();
 builder.Services.AddScoped<LoyaltyService>();
 builder.Services.AddScoped<OrderStatusTracker>();
+// S6: relatórios da rede (US-1005).
+builder.Services.AddScoped<ReportsService>();
 // Push/e-mail/WhatsApp em dev: NADA é enviado de verdade — só registro + log
 // (US-703/US-704). O envio real depende de VAPID real + push service /
 // provedor de e-mail/WhatsApp (sem credenciais neste repositório).
@@ -167,6 +169,7 @@ app.MapOrderOperationsEndpoints();
 app.MapKdsEndpoints();
 app.MapAdminEndpoints();
 app.MapSprint5Endpoints();
+app.MapSprint6Endpoints();
 
 // Garante o schema em dev/teste (InMemory) e tenta no Postgres; sem Postgres no ar,
 // loga aviso e segue (readiness /health/ready reporta o problema).

@@ -53,8 +53,10 @@ import {
 import {
   couponReasonMessage,
   discountLineLabel,
+  fetchLoyalty,
   validateCoupon,
 } from '../lib/s5'
+import { isRedeemEligibleCart } from '../lib/s6'
 
 export const POLL_INTERVAL_MS = 5000
 const PREVIEW_DEBOUNCE_MS = 400
@@ -365,6 +367,14 @@ export default function Checkout({
   const [couponError, setCouponError] = useState<string | null>(null)
   const [couponBusy, setCouponBusy] = useState(false)
 
+  // S6 — US-903: resgate de fidelidade (10 selos = 1 pizza grátis).
+  // O toggle só aparece com ≥ 10 selos E carrinho elegível (1 pizza G,
+  // 1 sabor, borda de requeijão) — quem decide é o BFF no preview.
+  const [loyaltyStamps, setLoyaltyStamps] = useState<number | null>(null)
+  const [redeemLoyalty, setRedeemLoyalty] = useState(false)
+  const redeemEligible =
+    loyaltyStamps !== null && loyaltyStamps >= 10 && isRedeemEligibleCart(cart)
+
   const previewRequestRef = useRef(0)
   const lastPreviewTotalRef = useRef<number | null>(null)
   const acknowledgedTotalRef = useRef<number | null>(null)
@@ -393,6 +403,27 @@ export default function Checkout({
     }
   }, [])
 
+  // S6 — US-903: selos da conta para decidir se o toggle de resgate
+  // aparece. Sem fidelidade disponível, o checkout segue sem resgate.
+  useEffect(() => {
+    let cancelled = false
+    fetchLoyalty()
+      .then((progress) => {
+        if (!cancelled) setLoyaltyStamps(progress.stamps)
+      })
+      .catch(() => {
+        if (!cancelled) setLoyaltyStamps(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Se o carrinho deixar de ser elegível, o resgate desliga sozinho.
+  useEffect(() => {
+    if (!redeemEligible) setRedeemLoyalty(false)
+  }, [redeemEligible])
+
   const changeForValue = (() => {
     const parsed = Number(changeFor.replace(',', '.'))
     return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
@@ -410,6 +441,8 @@ export default function Checkout({
     changeFor: changeForValue,
     // S5 — US-802: o cupom aplicado vai no preview (e no create).
     couponCode: appliedCoupon ?? undefined,
+    // S6 — US-903: o resgate de fidelidade vai no preview (e no create).
+    redeemLoyalty: redeemLoyalty ? true : undefined,
   }
 
   const refreshPreview = useCallback(() => {
@@ -451,6 +484,7 @@ export default function Checkout({
     paymentMethod,
     changeForValue,
     appliedCoupon,
+    redeemLoyalty,
   ])
 
   // Preview a cada mudança relevante (com debounce p/ o campo de troco).
@@ -546,6 +580,7 @@ export default function Checkout({
         changeFor: changeForValue,
         cardToken,
         couponCode: appliedCoupon ?? undefined,
+        redeemLoyalty: redeemLoyalty ? true : undefined,
       })
       setOrder(created)
       onCartChanged()
@@ -901,6 +936,33 @@ export default function Checkout({
               </>
             )}
           </fieldset>
+          {/* S6 — US-903: resgate de fidelidade (10 selos = 1 pizza grátis).
+              O toggle só aparece com ≥ 10 selos e carrinho elegível. */}
+          {redeemEligible && (
+            <fieldset>
+              <legend>Fidelidade</legend>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={redeemLoyalty}
+                  onChange={(event) => setRedeemLoyalty(event.target.checked)}
+                />
+                Usar meus 10 selos — pizza grátis
+              </label>
+              <p className="price-note">
+                Você tem {loyaltyStamps} selos. O resgate vale para esta pizza
+                grande (G), de 1 sabor, com borda de requeijão — o frete
+                continua sendo cobrado.
+              </p>
+              {redeemLoyalty && appliedCoupon && (
+                <p className="error-message" role="alert">
+                  O cupom {appliedCoupon} não pode ser combinado com o resgate
+                  da pizza grátis. Remova o cupom para usar seus selos — o
+                  servidor rejeita os dois juntos.
+                </p>
+              )}
+            </fieldset>
+          )}
           {previewLoading && <p role="status">Atualizando valores…</p>}
           {previewError && (
             <p className="error-message" role="alert">
@@ -927,18 +989,30 @@ export default function Checkout({
                 <p data-testid="preview-delivery-fee">
                   Entrega: {preview.deliveryFee === 0 ? 'Grátis' : formatPrice(preview.deliveryFee)}
                 </p>
-                {/* S5 — US-801/802: linhas de desconto (promoção e cupom). */}
+                {/* S5 — US-801/802: linhas de desconto (promoção e cupom).
+                    S6 — US-903: a linha de fidelidade vem de
+                    `loyaltyDiscount` (ou de `discounts[]` com kind loyalty). */}
                 {preview.discounts && preview.discounts.length > 0 ? (
                   preview.discounts.map((discount, index) => (
                     <p key={`${discount.kind}-${discount.code ?? discount.name}-${index}`} data-testid="preview-discount">
-                      {discountLineLabel(discount)}: −{formatPrice(discount.amount)}
+                      {discount.kind === 'loyalty'
+                        ? 'Pizza grátis (fidelidade)'
+                        : discountLineLabel(discount)}
+                      : −{formatPrice(discount.amount)}
                     </p>
                   ))
-                ) : (preview.discountTotal ?? 0) > 0 ? (
+                ) : (preview.discountTotal ?? 0) > 0 &&
+                  (preview.loyaltyDiscount ?? 0) === 0 ? (
                   <p data-testid="preview-discount">
                     Descontos: −{formatPrice(preview.discountTotal ?? 0)}
                   </p>
                 ) : null}
+                {(preview.loyaltyDiscount ?? 0) > 0 &&
+                  !(preview.discounts ?? []).some((d) => d.kind === 'loyalty') && (
+                    <p data-testid="preview-loyalty-discount">
+                      Pizza grátis (fidelidade): −{formatPrice(preview.loyaltyDiscount as number)}
+                    </p>
+                  )}
                 <p data-testid="preview-total">
                   <strong>Total: {formatPrice(preview.total)}</strong>
                 </p>

@@ -20,6 +20,15 @@ public sealed class AppUser
     /// UserId. Guardado normalizado (sem pontos/traço) na edição de perfil.
     /// </summary>
     public string? Cpf { get; set; }
+    /// <summary>
+    /// Consentimento LGPD (S6, US-104): quando o usuário aceitou os termos
+    /// de uso e a política de privacidade, e qual versão do texto
+    /// ("v1" — ver <see cref="AccountService.ConsentVersionCurrent"/>).
+    /// Null = sem consentimento registrado (contas criadas antes da S6).
+    /// </summary>
+    public DateTimeOffset? ConsentGivenAt { get; set; }
+    /// <summary>Versão do texto de consentimento aceito ("v1").</summary>
+    public string? ConsentVersion { get; set; }
     /// <summary>Hash PBKDF2 (SHA-512, 210k iterações) — nunca texto claro. Ver <see cref="PasswordHasher"/>.</summary>
     public required string PasswordHash { get; set; }
     /// <summary>Provedor de autenticação: "email" (único implementado). "google" é extensão futura.</summary>

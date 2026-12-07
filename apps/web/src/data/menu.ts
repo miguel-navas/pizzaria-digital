@@ -18,6 +18,16 @@ export interface Store {
   longitude?: number
   /** Distância em km até o usuário; null quando a localização não foi informada. */
   distanceKm?: number | null
+  /**
+   * Horário da loja (S6 — US-1004): pausada manualmente, aberta agora,
+   * horários por dia da semana, tamanho da fila e pico de movimento.
+   * Ausentes, o front usa `status`/`hours` como antes.
+   */
+  isPaused?: boolean | null
+  openNow?: boolean | null
+  hoursJson?: Record<string, { open: string; close: string } | null> | null
+  queueLength?: number | null
+  peak?: boolean | null
 }
 
 export interface MenuItem {

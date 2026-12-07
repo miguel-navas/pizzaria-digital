@@ -99,6 +99,11 @@ export interface CheckoutPreview {
   couponDiscount?: number | null
   discountTotal?: number | null
   discounts?: DiscountLine[] | null
+  /**
+   * Resgate de fidelidade (S6 — US-903): valor da pizza grátis, zerado
+   * quando não há resgate. O frete continua sendo cobrado.
+   */
+  loyaltyDiscount?: number | null
 }
 
 export interface OrderPayment {
@@ -126,6 +131,8 @@ export interface Order {
   createdAt?: string
   addressId?: string | null
   addressSnapshot?: string | null
+  /** Desconto da pizza grátis resgatada (S6 — US-903). */
+  loyaltyDiscount?: number | null
   /** Código de retirada de 4 dígitos (S4 — US-603; só p/ retirada). */
   pickupCode?: string | null
   /** Entrega terceirizada (S4 — US-602). */
@@ -166,6 +173,13 @@ export interface CheckoutInput {
   cardToken?: string
   /** Cupom de desconto validado (S5 — US-802). Vai no preview e no create. */
   couponCode?: string
+  /**
+   * Resgate de fidelidade (S6 — US-903): true usa 10 selos para deixar
+   * a pizza grátis. Vai no preview e no create. O BFF bloqueia com
+   * `loyalty_not_enough_stamps` / `loyalty_cart_invalid` quando a regra
+   * não é cumprida.
+   */
+  redeemLoyalty?: boolean
 }
 
 const DEFAULT_MESSAGES: Record<number, string> = {
@@ -189,6 +203,13 @@ export function blockMessage(block: CheckoutBlock): string {
       return `O pedido está abaixo do valor mínimo.${detail}`
     case 'address_without_coordinates':
       return `O endereço não tem coordenadas para calcular a entrega. Atualize o endereço em "Minha conta".${detail}`
+    case 'loyalty_not_enough_stamps':
+      return `Você ainda não tem 10 selos para resgatar a pizza grátis.${detail}`
+    case 'loyalty_cart_invalid':
+      return `O resgate vale para 1 pizza grande (G), de 1 sabor só, com borda de requeijão.${detail}`
+    case 'loyalty_coupon_conflict':
+    case 'coupon_loyalty_conflict':
+      return `O cupom não pode ser combinado com o resgate da pizza grátis. Remova o cupom para usar seus selos.${detail}`
     case 'empty_cart':
       return 'Seu carrinho está vazio.'
     case 'address_required':
@@ -313,6 +334,12 @@ export function friendlyCheckoutError(error: unknown): string {
     if (error.message.includes('price_changed')) {
       return 'O preço de um item mudou. Confira o novo total antes de confirmar.'
     }
+    if (error.message.includes('loyalty_not_enough_stamps')) {
+      return 'Você ainda não tem 10 selos para resgatar a pizza grátis.'
+    }
+    if (error.message.includes('loyalty_cart_invalid')) {
+      return 'O resgate vale para 1 pizza grande (G), de 1 sabor só, com borda de requeijão.'
+    }
     if (error.status === 401) return 'Sua sessão expirou. Faça login novamente.'
     if (error.status === 404) return 'Pedido não encontrado.'
     if (error.status === 0) return 'Sem conexão com o servidor. Verifique sua internet e tente novamente.'
@@ -333,6 +360,8 @@ function previewBody(input: CheckoutInput): Record<string, unknown> {
   }
   // Cupom (S5 — US-802): só vai quando aplicado; sem cupom, nada muda.
   if (input.couponCode) body.couponCode = input.couponCode
+  // Resgate de fidelidade (S6 — US-903): só vai quando ativado.
+  if (input.redeemLoyalty) body.RedeemLoyalty = true
   return body
 }
 

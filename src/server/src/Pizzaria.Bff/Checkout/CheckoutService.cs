@@ -4,21 +4,24 @@ using Microsoft.EntityFrameworkCore;
 using Pizzaria.Bff.Account;
 using Pizzaria.Bff.Api.Endpoints;
 using Pizzaria.Bff.Carts;
+using Pizzaria.Bff.Catalog;
 using Pizzaria.Bff.Delivery;
 using Pizzaria.Bff.Infrastructure.Data;
+using Pizzaria.Bff.Loyalty;
 using Pizzaria.Bff.Promotions;
 using Pizzaria.Bff.Tracking;
 
 namespace Pizzaria.Bff.Checkout;
 
-/// <summary>Entrada do checkout (preview e create — mesmo body, + cardToken no create). CouponCode é S5, US-802.</summary>
+/// <summary>Entrada do checkout (preview e create — mesmo body, + cardToken no create). CouponCode é S5, US-802; RedeemLoyalty é S6, US-903.</summary>
 public sealed record CheckoutRequest(
     string? Fulfillment,
     Guid? AddressId,
     string? PaymentMethod,
     decimal? ChangeFor,
     string? CardToken,
-    string? CouponCode = null);
+    string? CouponCode = null,
+    bool RedeemLoyalty = false);
 
 /// <summary>Um bloqueio do checkout (contrato S3): código estável + detalhe legível.</summary>
 public sealed record CheckoutBlock(string Code, string Detail);
@@ -26,8 +29,11 @@ public sealed record CheckoutBlock(string Code, string Detail);
 /// <summary>Item do preview: preço SEMPRE recalculado pelo servidor.</summary>
 public sealed record PreviewItem(Guid CartItemId, string Description, int Quantity, decimal UnitPrice, decimal Total);
 
-/// <summary>Um desconto aplicado (S5, US-801/US-802): promoção automática ou cupom.</summary>
+/// <summary>Um desconto aplicado (S5, US-801/US-802; S6, US-903: kind "loyalty").</summary>
 public sealed record AppliedDiscount(string Kind, string Name, string? Code, decimal Amount);
+
+/// <summary>Info do resgate de fidelidade no preview (S6, US-903).</summary>
+public sealed record LoyaltyRedemptionInfo(int StampsUsed, string FlavorId, string FlavorName, string StoreId);
 
 /// <summary>Resultado do preview (200 mesmo com bloqueios; canCheckout=false bloqueia o front).</summary>
 public sealed record CheckoutPreview(
@@ -45,11 +51,13 @@ public sealed record CheckoutPreview(
     decimal PromotionDiscount = 0m,
     decimal CouponDiscount = 0m,
     decimal DiscountTotal = 0m,
-    List<AppliedDiscount>? Discounts = null);
+    List<AppliedDiscount>? Discounts = null,
+    decimal LoyaltyDiscount = 0m,
+    LoyaltyRedemptionInfo? LoyaltyRedemption = null);
 
 /// <summary>
 /// Serviço de domínio do checkout (S3 — US-402/US-501–US-504; S4 — US-601/US-603;
-/// S5 — US-701/US-704/US-801/US-802).
+/// S5 — US-701/US-704/US-801/US-802; S6 — US-903/US-1004).
 /// Regras que vivem aqui (nunca no endpoint):
 /// - TUDO é revalidado no servidor a partir do carrinho ativo: item 86
 ///   bloqueia, preço é recalculado (o do cliente é ignorado — o cliente
@@ -59,6 +67,7 @@ public sealed record CheckoutPreview(
 ///   R$ 8,00; acima de 6 km fora da área). A regra fixa da S3 foi removida;
 /// - pedido mínimo R$ 25,00 sobre o subtotal (sem frete);
 /// - ETA (seed/provisório): entrega 40–60 min (etaMinutes 50), retirada 25 min;
+///   em pico (fila >= 5, S6 US-1004) soma 15 min (provisório);
 /// - endereço sem coordenadas NÃO usa distância 0 — delivery é bloqueado com
 ///   "address_without_coordinates" (distância 0 seria frete errado);
 /// - só o webhook do Mercado Pago (ou o pagamento na entrega/retirada) move
@@ -72,13 +81,23 @@ public sealed record CheckoutPreview(
 ///   Sem promoção/cupom, os totais são idênticos aos atuais (campos novos
 ///   são ADITIVOS). O uso do cupom é registrado na criação do pedido, na
 ///   mesma transação;
+/// - resgate de fidelidade (S6, US-903 — D2): com RedeemLoyalty, a pizza
+///   inteira (1 pizza G, 1 sabor, borda requeijão, sabor elegível) sai
+///   grátis (loyaltyDiscount = total da pizza); promoção e cupom NÃO se
+///   combinam (cupom → 400 coupon_not_allowed_with_redemption); o pedido
+///   mínimo é dispensado; o frete continua sendo cobrado (D2); total 0
+///   (retirada) confirma na hora, sem Mercado Pago, pagamento "approved";
+///   os 10 selos + o registro de resgate são gravados na MESMA transação
+///   da criação do pedido;
+/// - loja fechada (S6, US-1004): checkout bloqueia com "store_closed"
+///   quando a loja não está efetivamente aberta (ver StoreHours);
 /// - toda mudança de status registra o evento de timeline + SignalR e, nos
 ///   gatilhos, push/notificação (US-701/US-703/US-704) via OrderStatusTracker.
 /// </summary>
 public sealed class CheckoutService(
     AppDbContext db, CartService carts, IMercadoPagoClient mercadoPago, DeliveryZoneService zones,
     PromotionEngine promotions, CouponService coupons, OrderStatusTracker tracker,
-    ILogger<CheckoutService> logger)
+    LoyaltyService loyalty, ILogger<CheckoutService> logger)
 {
     public const decimal MinOrder = 25.00m;
     public const int DeliveryEtaMinutes = 50; // rótulo "40–60 min"
@@ -121,26 +140,60 @@ public sealed class CheckoutService(
         var (items, blocked, promoInputs) = await BuildItemsAsync(cart, ct);
         var subtotal = items.Sum(i => i.Total);
 
+        // Loja fechada (S6, US-1004): bloqueio no preview (erro no create).
+        if (!StoreHours.IsEffectivelyOpen(store, DateTimeOffset.UtcNow))
+            blocked.Add(new CheckoutBlock("store_closed",
+                "A loja está fechada no momento. Confira o horário de funcionamento e tente novamente."));
+
         var (fee, etaMinutes, etaLabel, zoneBlocked) = await DeliveryForAsync(userId, req, store, ct);
         blocked.AddRange(zoneBlocked);
 
-        // Descontos (S5, US-801/US-802): promoção automática → cupom.
-        var discounts = await ComputeDiscountsAsync(userId, store.Id, promoInputs, subtotal, fee, req.CouponCode, ct);
-        if (discounts.CouponReason is not null)
-            blocked.Add(new CheckoutBlock("coupon_invalid",
-                $"Cupom inválido: {discounts.CouponReason}."));
+        // Descontos: promoção automática → cupom (S5, US-801/US-802) OU
+        // resgate de fidelidade (S6, US-903) — nunca os dois juntos.
+        decimal loyaltyDiscount = 0m;
+        LoyaltyRedemptionInfo? loyaltyInfo = null;
+        DiscountComputation discounts;
+        if (req.RedeemLoyalty)
+        {
+            if (!string.IsNullOrWhiteSpace(req.CouponCode))
+                return (null, new CheckoutError("coupon_not_allowed_with_redemption", 400,
+                    "Cupom não pode ser combinado com o resgate da pizza grátis (fidelidade)."));
+            discounts = new DiscountComputation(0m, 0m, 0m, [], null, null, false, fee, null);
+            var redemption = await CheckRedemptionAsync(userId, store.Id, cart, items, ct);
+            if (redemption.ErrorCode is not null)
+                blocked.Add(new CheckoutBlock(redemption.ErrorCode, redemption.ErrorDetail!));
+            else
+            {
+                loyaltyDiscount = redemption.LoyaltyDiscount;
+                loyaltyInfo = new LoyaltyRedemptionInfo(
+                    LoyaltyService.Goal, redemption.FlavorId, redemption.FlavorName, store.Id);
+            }
+        }
+        else
+        {
+            discounts = await ComputeDiscountsAsync(userId, store.Id, promoInputs, subtotal, fee, req.CouponCode, ct);
+            if (discounts.CouponReason is not null)
+                blocked.Add(new CheckoutBlock("coupon_invalid",
+                    $"Cupom inválido: {discounts.CouponReason}."));
+        }
         fee = discounts.DeliveryFee;
 
         var minOrderMet = subtotal >= MinOrder;
-        if (!minOrderMet)
+        // Pedido mínimo dispensado no resgate (S6, US-903).
+        if (!minOrderMet && !req.RedeemLoyalty)
             blocked.Add(new CheckoutBlock("below_min_order",
                 $"Pedido mínimo de {MinOrder.ToString("C", CultureInfo.GetCultureInfo("pt-BR"))} (subtotal sem frete)."));
 
-        var total = Math.Max(0m, subtotal - discounts.DiscountTotal + fee);
+        var discountTotal = discounts.DiscountTotal + loyaltyDiscount;
+        var allDiscounts = new List<AppliedDiscount>(discounts.Discounts);
+        if (loyaltyDiscount > 0)
+            allDiscounts.Add(new AppliedDiscount("loyalty", "Pizza grátis (fidelidade)", null, loyaltyDiscount));
+        var total = Math.Max(0m, subtotal - discountTotal + fee);
         var preview = new CheckoutPreview(
             store.Id, items, subtotal, fee, total, MinOrder, minOrderMet,
             etaMinutes, etaLabel, blocked, blocked.Count == 0,
-            discounts.PromotionDiscount, discounts.CouponDiscount, discounts.DiscountTotal, discounts.Discounts);
+            discounts.PromotionDiscount, discounts.CouponDiscount, discountTotal, allDiscounts,
+            loyaltyDiscount, loyaltyInfo);
         return (preview, null);
     }
 
@@ -162,29 +215,59 @@ public sealed class CheckoutService(
         if (store is null)
             return (null, new CheckoutError("store_not_found", 404, $"Loja {cart.StoreId} não encontrada."));
 
+        // Loja fechada (S6, US-1004): erro no create (bloqueio no preview).
+        if (!StoreHours.IsEffectivelyOpen(store, DateTimeOffset.UtcNow))
+            return (null, new CheckoutError("store_closed", 400,
+                "A loja está fechada no momento. Confira o horário de funcionamento e tente novamente."));
+
         var (items, blocked, promoInputs) = await BuildItemsAsync(cart, ct);
         var subtotal = items.Sum(i => i.Total);
         var (fee, etaMinutes, etaLabel, zoneBlocked) = await DeliveryForAsync(userId, req, store, ct);
         blocked.AddRange(zoneBlocked);
-        if (subtotal < MinOrder)
+        // Pedido mínimo dispensado no resgate (S6, US-903).
+        if (subtotal < MinOrder && !req.RedeemLoyalty)
             blocked.Add(new CheckoutBlock("below_min_order",
                 $"Pedido mínimo de {MinOrder.ToString("C", CultureInfo.GetCultureInfo("pt-BR"))} (subtotal sem frete)."));
 
         // Cupom inválido/expirado/limite → bloqueio "coupon_invalid" (400),
         // antes do bloqueio genérico (o front mostra o motivo do cupom).
-        var discounts = await ComputeDiscountsAsync(userId, store.Id, promoInputs, subtotal, fee, req.CouponCode, ct);
-        if (discounts.CouponReason is not null)
-            return (null, new CheckoutError("coupon_invalid", 400,
-                $"Cupom inválido: {discounts.CouponReason}."));
+        // Resgate (S6, US-903) substitui promoção/cupom — nunca os dois juntos.
+        decimal loyaltyDiscount = 0m;
+        RedemptionCheck? redemption = null;
+        DiscountComputation discounts;
+        if (req.RedeemLoyalty)
+        {
+            if (!string.IsNullOrWhiteSpace(req.CouponCode))
+                return (null, new CheckoutError("coupon_not_allowed_with_redemption", 400,
+                    "Cupom não pode ser combinado com o resgate da pizza grátis (fidelidade)."));
+            discounts = new DiscountComputation(0m, 0m, 0m, [], null, null, false, fee, null);
+            redemption = await CheckRedemptionAsync(userId, store.Id, cart, items, ct);
+            if (redemption.ErrorCode is not null)
+                return (null, new CheckoutError(redemption.ErrorCode, 400, redemption.ErrorDetail!));
+            loyaltyDiscount = redemption.LoyaltyDiscount;
+        }
+        else
+        {
+            discounts = await ComputeDiscountsAsync(userId, store.Id, promoInputs, subtotal, fee, req.CouponCode, ct);
+            if (discounts.CouponReason is not null)
+                return (null, new CheckoutError("coupon_invalid", 400,
+                    $"Cupom inválido: {discounts.CouponReason}."));
+        }
         fee = discounts.DeliveryFee;
 
         if (blocked.Count > 0)
             return (null, new CheckoutError("checkout_blocked", 400, "O checkout está bloqueado.", blocked));
 
-        var total = Math.Max(0m, subtotal - discounts.DiscountTotal + fee);
+        var discountTotal = discounts.DiscountTotal + loyaltyDiscount;
+        var total = Math.Max(0m, subtotal - discountTotal + fee);
+
+        // Resgate com total 0 (retirada — a pizza é grátis e não há frete):
+        // confirma na hora, sem Mercado Pago, pagamento "approved" (S6, US-903).
+        var redeemFree = req.RedeemLoyalty && total == 0m;
 
         // Validações específicas do método (depois dos bloqueios de negócio).
-        if (req.PaymentMethod == PaymentMethods.Card && string.IsNullOrWhiteSpace(req.CardToken))
+        // Sem pagamento a cobrar (total 0), o cartão não precisa de token.
+        if (!redeemFree && req.PaymentMethod == PaymentMethods.Card && string.IsNullOrWhiteSpace(req.CardToken))
             return (null, new CheckoutError("missing_card_token", 400, "cardToken é obrigatório para pagamento com cartão online."));
         if (req.PaymentMethod == PaymentMethods.CashOnDelivery && req.ChangeFor is not null && req.ChangeFor.Value < total)
             return (null, new CheckoutError("invalid_change_for", 400, "O valor de troco deve ser maior ou igual ao total do pedido."));
@@ -192,13 +275,19 @@ public sealed class CheckoutService(
         var fulfillment = req.Fulfillment!.ToLowerInvariant();
         var address = fulfillment == "delivery" ? await ResolveAddressAsync(userId, req.AddressId, ct) : null;
 
+        var allDiscounts = new List<AppliedDiscount>(discounts.Discounts);
+        if (loyaltyDiscount > 0)
+            allDiscounts.Add(new AppliedDiscount("loyalty", "Pizza grátis (fidelidade)", null, loyaltyDiscount));
+
         var order = new Order
         {
             Number = await NextOrderNumberAsync(ct),
             UserId = userId,
             StoreId = store.Id,
             Fulfillment = fulfillment,
-            Status = PaymentMethods.IsOnline(req.PaymentMethod!) ? OrderStatuses.AwaitingPayment : OrderStatuses.Confirmed,
+            Status = redeemFree || !PaymentMethods.IsOnline(req.PaymentMethod!)
+                ? OrderStatuses.Confirmed
+                : OrderStatuses.AwaitingPayment,
             Subtotal = subtotal,
             DeliveryFee = fee,
             Total = total,
@@ -208,12 +297,13 @@ public sealed class CheckoutService(
             AddressSnapshot = address is null ? null : FormatAddress(address),
             // Código de retirada (S4, US-603): só p/ pickup, gerado pelo servidor.
             PickupCode = fulfillment == "pickup" ? await NewPickupCodeAsync(ct) : null,
-            // Descontos aplicados (S5, US-801/US-802).
+            // Descontos aplicados (S5, US-801/US-802; S6, US-903: fidelidade).
             PromotionDiscount = discounts.PromotionDiscount,
             CouponDiscount = discounts.CouponDiscount,
             CouponCode = discounts.Coupon?.Code,
             PromotionId = discounts.Promotion?.Promotion.Id,
-            DiscountsJson = JsonSerializer.Serialize(discounts.Discounts),
+            LoyaltyDiscount = loyaltyDiscount,
+            DiscountsJson = JsonSerializer.Serialize(allDiscounts),
         };
         foreach (var item in items)
         {
@@ -231,14 +321,16 @@ public sealed class CheckoutService(
         {
             OrderId = order.Id,
             Method = req.PaymentMethod!,
-            Status = PaymentStatuses.Pending,
+            // Resgate com total 0: aprovado sem provedor (nada a cobrar).
+            Status = redeemFree ? PaymentStatuses.Approved : PaymentStatuses.Pending,
             ChangeFor = req.PaymentMethod == PaymentMethods.CashOnDelivery ? req.ChangeFor : null,
         };
         order.Payment = payment;
 
         // Pagamento online: cria no Mercado Pago ANTES de persistir (se o
         // provedor recusar, nada é gravado — o carrinho fica intacto).
-        if (req.PaymentMethod == PaymentMethods.Pix)
+        // Resgate com total 0 NÃO chama o provedor (nada a cobrar).
+        if (req.PaymentMethod == PaymentMethods.Pix && !redeemFree)
         {
             MercadoPagoPaymentResult mp;
             try
@@ -256,7 +348,7 @@ public sealed class CheckoutService(
             payment.PixCopyPaste = mp.PixCopyPaste;
             payment.PixExpiresAt = mp.PixExpiresAt;
         }
-        else if (req.PaymentMethod == PaymentMethods.Card)
+        else if (req.PaymentMethod == PaymentMethods.Card && !redeemFree)
         {
             MercadoPagoPaymentResult mp;
             try
@@ -292,6 +384,31 @@ public sealed class CheckoutService(
                 total,
             }),
         });
+        // Resgate (S6, US-903): consome os 10 selos mais antigos e cria o
+        // registro de resgate NA MESMA transação da criação do pedido — se
+        // qualquer passo falhar, nada é gravado (nem pedido, nem resgate).
+        if (redemption is not null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var redemptionId = Guid.NewGuid();
+            foreach (var stamp in redemption.Stamps)
+            {
+                stamp.RedeemedAt = now;
+                stamp.RedemptionId = redemptionId;
+            }
+            db.LoyaltyRedemptions.Add(new LoyaltyRedemption
+            {
+                Id = redemptionId,
+                UserId = userId,
+                OrderId = order.Id,
+                StampsUsed = LoyaltyService.Goal,
+                FlavorId = redemption.FlavorId,
+                FlavorName = redemption.FlavorName,
+                StoreId = order.StoreId,
+                RedeemedAt = now,
+            });
+            order.LoyaltyRedemptionId = redemptionId;
+        }
         // Uso do cupom registrado na criação, na mesma transação (US-802).
         if (discounts.Coupon is not null)
             await coupons.RecordUseAsync(discounts.Coupon, order, ct);
@@ -501,6 +618,75 @@ public sealed class CheckoutService(
     }
 
     /// <summary>
+    /// Validação + cálculo do resgate de fidelidade (S6, US-903 — D2).
+    /// O carrinho precisa ter EXATAMENTE 1 pizza: tamanho G, borda de
+    /// requeijão, 1 sabor (sem meio a meio), quantidade 1, e o sabor precisa
+    /// ser elegível (promoção ativa p/ a categoria dele — ver
+    /// LoyaltyService). O usuário precisa de 10 selos não resgatados.
+    /// O desconto é o TOTAL da pizza (base G + borda — a pizza inteira é
+    /// grátis; extras, se houver, entram no total do item). Os selos
+    /// devolvidos são os 10 mais antigos, RASTREADOS (o create marca
+    /// RedeemedAt/RedemptionId neles antes do SaveChanges).
+    /// </summary>
+    private sealed record RedemptionCheck(
+        decimal LoyaltyDiscount,
+        string FlavorId,
+        string FlavorName,
+        List<LoyaltyStamp> Stamps,
+        string? ErrorCode,
+        string? ErrorDetail)
+    {
+        public static RedemptionCheck Fail(string code, string detail) =>
+            new(0m, "", "", [], code, detail);
+    }
+
+    private async Task<RedemptionCheck> CheckRedemptionAsync(
+        Guid userId, string storeId, Carts.Cart cart, List<PreviewItem> items, CancellationToken ct)
+    {
+        if (cart.Items.Count != 1)
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "O resgate da pizza grátis exige exatamente 1 pizza no carrinho.");
+        var item = cart.Items.First();
+        if (item.Kind != "pizza")
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "O resgate da pizza grátis vale só para pizza (não para produto avulso).");
+        if (item.Quantity != 1)
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "O resgate da pizza grátis vale para 1 pizza (quantidade 1).");
+        if (item.Size != "G")
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "A pizza resgatada deve ser tamanho G.");
+        if (item.Crust != "requeijao")
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "A pizza resgatada deve ter borda de requeijão (D2).");
+        if (item.FlavorIds.Count != 1)
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "O resgate vale para pizza de 1 sabor (sem meio a meio).");
+        var flavorId = item.FlavorIds[0];
+        var flavor = await db.MenuItems.AsNoTracking()
+            .FirstOrDefaultAsync(m => m.StoreId == storeId && m.Id == flavorId, ct);
+        if (flavor is null)
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                "O sabor da pizza não foi encontrado nesta loja.");
+        var now = DateTimeOffset.UtcNow;
+        if (!await loyalty.IsFlavorRedeemableAsync(storeId, flavorId, now, ct))
+            return RedemptionCheck.Fail("loyalty_cart_invalid",
+                $"O sabor {flavor.Name} não está elegível para resgate nesta loja (é preciso uma promoção ativa para a categoria dele).");
+        var stamps = await db.LoyaltyStamps
+            .Where(s => s.UserId == userId && s.RedeemedAt == null)
+            .OrderBy(s => s.EarnedAt)
+            .Take(LoyaltyService.Goal)
+            .ToListAsync(ct);
+        if (stamps.Count < LoyaltyService.Goal)
+            return RedemptionCheck.Fail("loyalty_not_enough_stamps",
+                $"Você tem {stamps.Count} de {LoyaltyService.Goal} selos — faltam {LoyaltyService.Goal - stamps.Count} para resgatar a pizza grátis.");
+        // Total da pizza (item único do preview; se ele estiver 86, o
+        // bloqueio item_unavailable já impede o checkout — o desconto fica 0).
+        var pizzaTotal = items.FirstOrDefault()?.Total ?? 0m;
+        return new RedemptionCheck(pizzaTotal, flavorId, flavor.Name, stamps, null, null);
+    }
+
+    /// <summary>
     /// Revalida cada item do carrinho a partir do catálogo atual: item 86 →
     /// "item_unavailable"; preço fresco ≠ snapshot → "price_changed" (com o
     /// novo total no detalhe). O preço usado é sempre o fresco. Devolve
@@ -565,26 +751,34 @@ public sealed class CheckoutService(
     /// Delivery: precisa de endereço (o informado ou o padrão); sem endereço →
     /// "address_required"; sem coordenadas → "address_without_coordinates"
     /// (nunca distância 0); sem zona ativa p/ a distância → "out_of_delivery_area".
+    /// Pico (S6, US-1004): fila >= 5 pedidos ativos soma 15 min ao ETA
+    /// (entrega 50 → 65 min, "55–75 min"; retirada 25 → 40 min) — limiar e
+    /// acréscimo PROVISÓRIOS, a confirmar com a operação (ver StoreHours).
     /// </summary>
     private async Task<(decimal Fee, int EtaMinutes, string EtaLabel, List<CheckoutBlock> Blocked)> DeliveryForAsync(
         Guid userId, CheckoutRequest req, Catalog.Store store, CancellationToken ct)
     {
         var blocked = new List<CheckoutBlock>();
+        var peak = StoreHours.IsPeak(await StoreHours.QueueLengthAsync(db, store.Id, ct));
+        var deliveryEta = peak ? DeliveryEtaMinutes + StoreHours.PeakExtraMinutes : DeliveryEtaMinutes;
+        var deliveryLabel = peak ? "55–75 min" : "40–60 min";
+        var pickupEta = peak ? PickupEtaMinutes + StoreHours.PeakExtraMinutes : PickupEtaMinutes;
+        var pickupLabel = peak ? "40 min" : "25 min";
         if (req.Fulfillment?.ToLowerInvariant() == "pickup")
-            return (0m, PickupEtaMinutes, "25 min", blocked);
+            return (0m, pickupEta, pickupLabel, blocked);
 
         var address = await ResolveAddressAsync(userId, req.AddressId, ct);
         if (address is null)
         {
             blocked.Add(new CheckoutBlock("address_required",
                 "Informe um endereço de entrega (addressId) ou cadastre um endereço padrão."));
-            return (0m, DeliveryEtaMinutes, "40–60 min", blocked);
+            return (0m, deliveryEta, deliveryLabel, blocked);
         }
         if (address.Latitude is null || address.Longitude is null)
         {
             blocked.Add(new CheckoutBlock("address_without_coordinates",
                 "O endereço de entrega não tem coordenadas — não é possível calcular o frete. Atualize o endereço com latitude/longitude."));
-            return (0m, DeliveryEtaMinutes, "40–60 min", blocked);
+            return (0m, deliveryEta, deliveryLabel, blocked);
         }
         var distanceKm = CatalogEndpoints.HaversineKm(
             store.Latitude, store.Longitude, address.Latitude.Value, address.Longitude.Value);
@@ -595,9 +789,9 @@ public sealed class CheckoutService(
             var limit = maxKm is null ? "sem área de entrega configurada" : $"limite {maxKm.Value:F0} km";
             blocked.Add(new CheckoutBlock("out_of_delivery_area",
                 $"Endereço a {distanceKm:F1} km da loja — fora da área de entrega ({limit}). Retirada na loja continua disponível."));
-            return (0m, DeliveryEtaMinutes, "40–60 min", blocked);
+            return (0m, deliveryEta, deliveryLabel, blocked);
         }
-        return (fee.Value, DeliveryEtaMinutes, "40–60 min", blocked);
+        return (fee.Value, deliveryEta, deliveryLabel, blocked);
     }
 
     private async Task<Address?> ResolveAddressAsync(Guid userId, Guid? addressId, CancellationToken ct)

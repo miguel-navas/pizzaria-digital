@@ -35,6 +35,11 @@ export interface CartViewProps {
   options: BuilderOptions | null
   onCartChanged: () => void
   onCheckout?: () => void
+  /**
+   * Loja fechada (S6 — US-1004): desabilita "Finalizar pedido" e mostra
+   * o motivo. Null/undefined = loja aberta.
+   */
+  storeClosedReason?: string | null
 }
 
 function pizzaSummary(
@@ -109,6 +114,7 @@ export default function CartView({
   options,
   onCartChanged,
   onCheckout,
+  storeClosedReason,
 }: CartViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [clearing, setClearing] = useState(false)
@@ -427,9 +433,20 @@ export default function CartView({
               {clearing ? 'Limpando…' : 'Limpar carrinho'}
             </button>
             {isLoggedIn && onCheckout && (
-              <button type="button" className="primary-button" onClick={onCheckout}>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={onCheckout}
+                disabled={Boolean(storeClosedReason)}
+                title={storeClosedReason ?? undefined}
+              >
                 Finalizar pedido
               </button>
+            )}
+            {storeClosedReason && (
+              <p className="error-message" role="alert">
+                {storeClosedReason}
+              </p>
             )}
             {!isLoggedIn && (
               <p className="price-note">Faça login para finalizar o pedido.</p>

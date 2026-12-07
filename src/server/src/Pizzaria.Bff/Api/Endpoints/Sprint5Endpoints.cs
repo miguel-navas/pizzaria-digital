@@ -226,12 +226,15 @@ public static class Sprint5Endpoints
         });
 
         // --- US-901/US-902: fidelidade ---
+        // S6 (US-903): o progresso conta só os selos DISPONÍVEIS (não
+        // resgatados) — depois do resgate, o progresso volta a 0/10 rumo à
+        // próxima cortesia. O extrato (/statement) continua histórico (todos).
         api.MapGet("/loyalty/me", async (ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
         {
             var userId = CurrentUserId(user);
             if (userId is null) return Results.NotFound(new { error = "user_not_found" });
             var stamps = await db.LoyaltyStamps.AsNoTracking()
-                .Where(s => s.UserId == userId.Value)
+                .Where(s => s.UserId == userId.Value && s.RedeemedAt == null)
                 .OrderBy(s => s.EarnedAt)
                 .ToListAsync(ct);
             var numbers = await db.Orders.AsNoTracking()

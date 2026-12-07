@@ -26,7 +26,7 @@ public static class AccountTestHelpers
     {
         var email = UniqueEmail();
         var res = await client.PostAsJsonAsync("/api/account/register",
-            new { name = "Maria Silva", email, phone, password });
+            new { name = "Maria Silva", email, phone, password, consent = true });
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
         var user = body.GetProperty("user");
@@ -94,7 +94,7 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
         var c = _f.CreateClient();
         var email = AccountTestHelpers.UniqueEmail();
         var res = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Maria Silva", email, phone = "(11) 98765-4321", password = "Senha@123" });
+            new { name = "Maria Silva", email, phone = "(11) 98765-4321", password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
         var user = body.GetProperty("user");
@@ -104,11 +104,17 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
         Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("accessToken").GetString()));
         Assert.False(string.IsNullOrWhiteSpace(body.GetProperty("refreshToken").GetString()));
         Assert.True(body.TryGetProperty("accessExpiresAt", out _));
+        // Consentimento LGPD (S6, US-104): registrado no cadastro e exposto em /me.
+        Assert.Equal("v1", user.GetProperty("consentVersion").GetString());
+        Assert.NotEqual(JsonValueKind.Null, user.GetProperty("consentGivenAt").ValueKind);
 
         // Auto-login: o access token já vale p/ /api/account/me.
         AccountTestHelpers.Authed(c, body.GetProperty("accessToken").GetString()!);
         var me = await c.GetAsync("/api/account/me");
         me.EnsureSuccessStatusCode();
+        var meBody = await me.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("v1", meBody.GetProperty("consentVersion").GetString());
+        Assert.NotEqual(JsonValueKind.Null, meBody.GetProperty("consentGivenAt").ValueKind);
     }
 
     [Fact]
@@ -117,10 +123,10 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
         var c = _f.CreateClient();
         var email = AccountTestHelpers.UniqueEmail();
         var first = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Ana", email, password = "Senha@123" });
+            new { name = "Ana", email, password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
         var dup = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Outra Ana", email, password = "Senha@123" });
+            new { name = "Outra Ana", email, password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.Conflict, dup.StatusCode);
         var body = await dup.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("email_already_registered", body.GetProperty("error").GetString());
@@ -132,9 +138,9 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
         var c = _f.CreateClient();
         var email = AccountTestHelpers.UniqueEmail();
         await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Ana", email, password = "Senha@123" });
+            new { name = "Ana", email, password = "Senha@123", consent = true });
         var dup = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Ana", email = email.ToUpperInvariant(), password = "Senha@123" });
+            new { name = "Ana", email = email.ToUpperInvariant(), password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.Conflict, dup.StatusCode);
     }
 
@@ -143,7 +149,7 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
     {
         var c = _f.CreateClient();
         var res = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Ana", email = AccountTestHelpers.UniqueEmail(), password = "curta" });
+            new { name = "Ana", email = AccountTestHelpers.UniqueEmail(), password = "curta", consent = true });
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 
@@ -152,7 +158,7 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
     {
         var c = _f.CreateClient();
         var res = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Ana", email = "nao-e-email", password = "Senha@123" });
+            new { name = "Ana", email = "nao-e-email", password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 
@@ -161,7 +167,7 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
     {
         var c = _f.CreateClient();
         var res = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "A", email = AccountTestHelpers.UniqueEmail(), password = "Senha@123" });
+            new { name = "A", email = AccountTestHelpers.UniqueEmail(), password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 
@@ -170,7 +176,7 @@ public sealed class RegisterTests : IClassFixture<BffFactory>
     {
         var c = _f.CreateClient();
         var res = await c.PostAsJsonAsync("/api/account/register",
-            new { name = "Ana", email = AccountTestHelpers.UniqueEmail(), phone = "12345", password = "Senha@123" });
+            new { name = "Ana", email = AccountTestHelpers.UniqueEmail(), phone = "12345", password = "Senha@123", consent = true });
         Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 

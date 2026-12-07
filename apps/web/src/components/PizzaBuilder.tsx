@@ -30,6 +30,9 @@ export interface PizzaBuilderProps {
   /** Loja do carrinho ativo (servidor ou convidado); null sem carrinho. */
   cartStoreId: string | null
   onCartChanged: () => void
+  /** Pré-seleção (S6 — US-903): tamanho/borda da pizza grátis. */
+  initialSize?: string
+  initialCrust?: string
 }
 
 function capitalize(text: string): string {
@@ -44,14 +47,16 @@ export default function PizzaBuilder({
   isLoggedIn,
   cartStoreId,
   onCartChanged,
+  initialSize,
+  initialCrust,
 }: PizzaBuilderProps) {
   const flavors = menu.filter((item) => item.available !== false)
   const [halfAndHalf, setHalfAndHalf] = useState(false)
   const [flavor1Id, setFlavor1Id] = useState('')
   const [flavor2Id, setFlavor2Id] = useState('')
-  const [sizeId, setSizeId] = useState('M')
+  const [sizeId, setSizeId] = useState(initialSize ?? 'M')
   const [dough, setDough] = useState('tradicional')
-  const [crustId, setCrustId] = useState('')
+  const [crustId, setCrustId] = useState(initialCrust ?? '')
   const [extraIds, setExtraIds] = useState<string[]>([])
   const [removed, setRemoved] = useState<string[]>([])
   const [notes, setNotes] = useState('')

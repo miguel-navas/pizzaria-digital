@@ -118,6 +118,8 @@ export function RegisterForm({
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  // S6 — US-104 (LGPD): consentimento obrigatório para o cadastro.
+  const [consent, setConsent] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -128,12 +130,23 @@ export function RegisterForm({
       setError('As senhas não conferem. Digite a mesma senha nos dois campos.')
       return
     }
+    if (!consent) {
+      setError(
+        'Para criar a conta, concorde com o tratamento dos seus dados pessoais conforme a LGPD.',
+      )
+      return
+    }
     setLoading(true)
     try {
-      const user = await register({ name, email, phone, password })
+      const user = await register({ name, email, phone, password, consent: true })
       onSuccess(user)
     } catch (err) {
-      setError(errorMessage(err))
+      const message = errorMessage(err)
+      setError(
+        message.includes('consent_required')
+          ? 'É necessário concordar com o tratamento dos seus dados pessoais conforme a LGPD.'
+          : message,
+      )
     } finally {
       setLoading(false)
     }
@@ -188,6 +201,15 @@ export function RegisterForm({
           onChange={(event) => setConfirmPassword(event.target.value)}
           required
         />
+        <label className="checkbox-row">
+          <input
+            id="register-consent"
+            type="checkbox"
+            checked={consent}
+            onChange={(event) => setConsent(event.target.checked)}
+          />
+          Concordo com o tratamento dos meus dados pessoais conforme a LGPD.
+        </label>
         {error && (
           <p className="error-message" role="alert">
             {error}

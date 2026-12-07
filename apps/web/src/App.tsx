@@ -188,6 +188,15 @@ function App() {
     }
   }
 
+  // S6 — US-903: resgate de fidelidade — abrir o montador com a pizza
+  // grátis pré-configurada (tamanho G + borda de requeijão). O `key`
+  // força o montador a remontar com a pré-seleção.
+  const [redeemPreset, setRedeemPreset] = useState(0)
+  const handleRedeemPizza = () => {
+    setRedeemPreset((current) => current + 1)
+    setShopView('builder')
+  }
+
   // Opções do montador da loja selecionada; offline, usa o fallback do
   // contrato (ver src/lib/cart.ts) e avisa no montador.
   useEffect(() => {
@@ -238,6 +247,22 @@ function App() {
   const firstName = user?.name.split(' ')[0] ?? ''
 
   const store = stores.find((s) => s.id === storeId) ?? null
+
+  // S6 — US-1004: horário da loja. `openNow`/`isPaused` vêm do BFF;
+  // sem eles, vale o `status` antigo ("Fechada"). Loja fechada ou
+  // pausada não aceita pedidos (o botão de checkout é desabilitado).
+  const storeIsPaused = store?.isPaused === true
+  const storeClosed =
+    store !== null &&
+    (storeIsPaused ||
+      store.openNow === false ||
+      (store.openNow === undefined && store.status === 'Fechada'))
+  const storeClosedReason = storeClosed
+    ? storeIsPaused
+      ? 'Loja pausada — a loja não está aceitando pedidos no momento.'
+      : 'Loja fechada no momento — a loja não está aceitando pedidos agora.'
+    : null
+  const storePeak = store?.peak === true
 
   // Lojas: busca no BFF; em caso de erro, usa as lojas demo locais.
   useEffect(() => {
@@ -461,10 +486,18 @@ function App() {
                   : ''}
                 {store.id === nearestStoreId ? ' · Loja mais próxima' : ''}
               </p>
-              {store.status === 'Fechada' && (
+              {/* S6 — US-1004: loja fechada/pausada ou em pico de movimento. */}
+              {storeClosed && (
                 <p className="closed-warning" role="alert">
-                  Esta loja está fechada no momento — você pode ver o cardápio, mas a loja
-                  não está aceitando pedidos agora.
+                  {storeIsPaused
+                    ? 'Loja pausada — você pode ver o cardápio, mas a loja não está aceitando pedidos agora.'
+                    : 'Esta loja está fechada no momento — você pode ver o cardápio, mas a loja não está aceitando pedidos agora.'}
+                  {store.hours ? ` Horário: ${store.hours}.` : ''}
+                </p>
+              )}
+              {storePeak && !storeClosed && (
+                <p className="closed-warning" role="status">
+                  Fila cheia — o prazo de entrega está maior.
                 </p>
               )}
             </>
@@ -593,6 +626,7 @@ function App() {
 
         {shopView === 'builder' && store && (
           <PizzaBuilder
+            key={`builder-${redeemPreset}`}
             storeId={store.id}
             menu={menu}
             options={builderOptions}
@@ -600,6 +634,8 @@ function App() {
             isLoggedIn={user !== null}
             cartStoreId={cartStoreId}
             onCartChanged={refreshCart}
+            initialSize={redeemPreset > 0 ? 'G' : undefined}
+            initialCrust={redeemPreset > 0 ? 'requeijao' : undefined}
           />
         )}
 
@@ -613,6 +649,7 @@ function App() {
             options={builderOptions}
             onCartChanged={refreshCart}
             onCheckout={() => setShopView('checkout')}
+            storeClosedReason={storeClosedReason}
           />
         )}
 
@@ -642,7 +679,7 @@ function App() {
 
         {shopView === 'orders' && user && <OrdersView />}
 
-        {shopView === 'loyalty' && user && <LoyaltyView />}
+        {shopView === 'loyalty' && user && <LoyaltyView onRedeem={handleRedeemPizza} />}
 
         {shopView === 'kitchen' && user && (
           <KitchenView stores={stores} initialStoreId={storeId} />
@@ -778,7 +815,7 @@ function App() {
       )}
 
       <footer className="footer">
-        <p>Pizzaria Digital — Sprint S5 · Rastreio, push e fidelidade</p>
+        <p>Pizzaria Digital — Sprint S6 · Resgate de fidelidade, LGPD, horário e relatórios</p>
       </footer>
     </div>
   )

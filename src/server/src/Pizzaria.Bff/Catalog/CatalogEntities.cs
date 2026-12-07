@@ -3,7 +3,9 @@ namespace Pizzaria.Bff.Catalog;
 /// <summary>
 /// Loja da rede (US-201 / PIZ-24, D6 multi-lojas).
 /// O status exibido ("Aberta"/"Fechada") é derivado de <see cref="IsOpen"/> na
-/// projeção do DTO (<see cref="Api.Endpoints.CatalogEndpoints"/>).
+/// projeção do DTO (<see cref="Api.Endpoints.CatalogEndpoints"/>). O status
+/// EFETIVO (aberta agora?) vive em <see cref="StoreHours"/> (S6, US-1004):
+/// IsOpen && !IsPaused && dentro da janela de hoje (HoursJson).
 /// </summary>
 public sealed class Store
 {
@@ -12,6 +14,18 @@ public sealed class Store
     public required string Address { get; set; }
     public required string Hours { get; set; }
     public bool IsOpen { get; set; }
+    /// <summary>
+    /// Pausa temporária (S6, US-1004): loja pausada não recebe pedidos
+    /// (checkout bloqueia com "store_closed"), mesmo com IsOpen=true.
+    /// </summary>
+    public bool IsPaused { get; set; }
+    /// <summary>
+    /// Horário por dia da semana (S6, US-1004): JSON
+    /// {"0":{"open":"18:00","close":"23:00"},...} com 0=domingo.
+    /// Null = sem janelas por dia (vale só IsOpen/IsPaused; Hours é só texto
+    /// de exibição). Ver <see cref="StoreHours"/>.
+    /// </summary>
+    public string? HoursJson { get; set; }
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public ICollection<MenuItem> MenuItems { get; set; } = [];

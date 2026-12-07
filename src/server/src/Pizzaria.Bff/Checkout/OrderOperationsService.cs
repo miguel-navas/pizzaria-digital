@@ -384,6 +384,31 @@ public sealed class OrderOperationsService(
         order.CancelledAt = DateTimeOffset.UtcNow;
         order.CancelledByUserId = actorUserId;
         order.UpdatedAt = DateTimeOffset.UtcNow;
+        // Fidelidade (S6, US-904): o cancelamento desfaz o que o pedido
+        // gerou/consumiu, NA MESMA transação do cancelamento.
+        // - selo ganho por este pedido: removido (defensivo — normalmente
+        //   impossível, pois selos só existem em pedidos terminais, que não
+        //   cancelam; mas um selo inserido por outro caminho não pode ficar
+        //   órfão num pedido cancelado);
+        // - resgate neste pedido: os 10 selos voltam (limpa RedeemedAt/
+        //   RedemptionId) e o registro de resgate é apagado — o cliente pode
+        //   resgatar de novo com os selos restaurados.
+        var earnedStamp = await db.LoyaltyStamps.FirstOrDefaultAsync(s => s.OrderId == order.Id, ct);
+        if (earnedStamp is not null) db.LoyaltyStamps.Remove(earnedStamp);
+        var redemption = await db.LoyaltyRedemptions.FirstOrDefaultAsync(r => r.OrderId == order.Id, ct);
+        if (redemption is not null)
+        {
+            var redeemedStamps = await db.LoyaltyStamps
+                .Where(s => s.RedemptionId == redemption.Id).ToListAsync(ct);
+            foreach (var stamp in redeemedStamps)
+            {
+                stamp.RedeemedAt = null;
+                stamp.RedemptionId = null;
+            }
+            db.LoyaltyRedemptions.Remove(redemption);
+            logger.LogInformation("Resgate {RedemptionId} desfeito no cancelamento do pedido {OrderNumber}: {Count} selos restaurados",
+                redemption.Id, order.Number, redeemedStamps.Count);
+        }
         AddOutbox("OrderCancelled", order, new
         {
             status = order.Status,

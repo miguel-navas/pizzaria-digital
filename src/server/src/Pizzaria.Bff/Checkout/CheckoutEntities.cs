@@ -121,10 +121,20 @@ public sealed class Order
     /// <summary>Promoção automática aplicada — null sem promoção.</summary>
     public Guid? PromotionId { get; set; }
     /// <summary>
+    /// Desconto da fidelidade aplicado no checkout (S6, US-903 — D2).
+    /// Total da pizza resgatada (base G + borda de requeijão). 0 sem resgate.
+    /// O total do pedido já o reflete.
+    /// </summary>
+    public decimal LoyaltyDiscount { get; set; }
+    /// <summary>Resgate que gerou o desconto (S6, US-903) — null sem resgate.</summary>
+    public Guid? LoyaltyRedemptionId { get; set; }
+    /// <summary>
     /// Snapshot JSON da lista de descontos aplicados (S5, US-801/US-802):
     /// [{kind:"promotion"|"coupon", name, code?, amount}]. Congela o que foi
     /// aplicado na criação (nome da promoção, taxa dispensada pelo frete
     /// grátis), como o snapshot de itens — o DTO do pedido lê daqui.
+    /// S6 (US-903): o resgate entra como {kind:"loyalty",
+    /// name:"Pizza grátis (fidelidade)", amount}.
     /// </summary>
     public string? DiscountsJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

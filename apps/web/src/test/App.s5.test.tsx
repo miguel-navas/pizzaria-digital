@@ -114,10 +114,10 @@ describe('App — S5', () => {
     expect(document.querySelectorAll('s.original-price')).toHaveLength(1)
   })
 
-  it('rodapé indica a Sprint S5', async () => {
+  it('rodapé indica a Sprint S6', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Margherita' })
-    expect(screen.getByText(/Sprint S5 · Rastreio, push e fidelidade/)).toBeInTheDocument()
+    expect(screen.getByText(/Sprint S6 · Resgate de fidelidade, LGPD, horário e relatórios/)).toBeInTheDocument()
   })
 
   it('usuário logado vê a aba Fidelidade com progresso e extrato', async () => {

@@ -224,6 +224,8 @@ export interface RegisterInput {
   email: string
   phone?: string
   password: string
+  /** Consentimento LGPD (S6 — US-104): obrigatório no cadastro. */
+  consent?: boolean
 }
 
 /** Cadastro (US-101). Valida no cliente e salva os tokens da resposta. */
@@ -236,9 +238,12 @@ export async function register(
   if (name.length < 2) throw new Error('Informe seu nome (mínimo de 2 letras).')
   if (!isValidEmail(email)) throw new Error('Informe um e-mail válido.')
   if (input.password.length < 8) throw new Error('A senha precisa ter no mínimo 8 caracteres.')
-  const body: Record<string, string> = { name, email, password: input.password }
+  const body: Record<string, string | boolean> = { name, email, password: input.password }
   const phone = input.phone?.trim()
   if (phone) body.phone = phone
+  // LGPD (S6 — US-104): o consentimento vai no cadastro; sem ele o BFF
+  // devolve 400 consent_required.
+  if (input.consent !== undefined) body.consent = input.consent
   const result = await request<RegisterResponse>('/api/account/register', {
     method: 'POST',
     body,

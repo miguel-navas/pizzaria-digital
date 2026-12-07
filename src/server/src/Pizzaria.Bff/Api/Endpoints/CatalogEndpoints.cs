@@ -20,8 +20,16 @@ public static class CatalogEndpoints
     /// <summary>Categorias válidas do cardápio (PRD v1.2).</summary>
     public static readonly string[] Categories = ["salgada", "doce", "vegetariana"];
 
+    /// <summary>
+    /// Loja. Status ("Aberta"/"Fechada") é derivado de IsOpen (S1) — o
+    /// status EFETIVO é openNow (S6, US-1004): IsOpen && !IsPaused && dentro
+    /// da janela de hoje (HoursJson, fuso America/Sao_Paulo). queueLength =
+    /// pedidos ativos da loja; peak = fila >= 5 (limiar provisório).
+    /// </summary>
     public record StoreDto(string Id, string Name, string Address, string Hours, string Status,
-        double Latitude, double Longitude, double? DistanceKm);
+        double Latitude, double Longitude, double? DistanceKm,
+        bool IsPaused = false, string? HoursJson = null, bool OpenNow = false,
+        int QueueLength = 0, bool Peak = false);
 
     /// <summary>
     /// Item do cardápio. originalPrice é sempre o preço base; promotionalPrice
@@ -40,9 +48,21 @@ public static class CatalogEndpoints
 
     public record SetAvailabilityRequest(bool? Available);
 
-    public static StoreDto ToDto(Store s, double? distanceKm = null) => new(
-        s.Id, s.Name, s.Address, s.Hours, s.IsOpen ? "Aberta" : "Fechada",
-        s.Latitude, s.Longitude, distanceKm);
+    /// <summary>
+    /// DTO da loja com os campos calculados (S6, US-1004): openNow
+    /// (efetivamente aberta agora), queueLength (pedidos ativos) e peak.
+    /// </summary>
+    public static async Task<StoreDto> ToDtoAsync(
+        AppDbContext db, Store s, CancellationToken ct, double? distanceKm = null, DateTimeOffset? now = null)
+    {
+        var moment = now ?? DateTimeOffset.UtcNow;
+        var queueLength = await StoreHours.QueueLengthAsync(db, s.Id, ct);
+        return new(
+            s.Id, s.Name, s.Address, s.Hours, s.IsOpen ? "Aberta" : "Fechada",
+            s.Latitude, s.Longitude, distanceKm,
+            s.IsPaused, s.HoursJson, StoreHours.IsEffectivelyOpen(s, moment),
+            queueLength, StoreHours.IsPeak(queueLength));
+    }
 
     public static MenuItemDto ToDto(MenuItem m) => new(
         m.Id, m.Name, m.Description, m.Price, m.Category, m.Available, m.Ingredients,
@@ -109,9 +129,11 @@ public static class CatalogEndpoints
             var ordered = hasLocation
                 ? withDistance.OrderBy(x => x.Distance).ThenBy(x => x.Store.Name, StringComparer.Ordinal)
                 : withDistance.OrderBy(x => x.Store.Name, StringComparer.Ordinal);
-            return Results.Ok(ordered
-                .Select(x => ToDto(x.Store, x.Distance is null ? null : Math.Round(x.Distance.Value, 1)))
-                .ToList());
+            var dtos = new List<StoreDto>();
+            foreach (var x in ordered)
+                dtos.Add(await ToDtoAsync(db, x.Store, ct,
+                    x.Distance is null ? null : Math.Round(x.Distance.Value, 1)));
+            return Results.Ok(dtos);
         });
 
         // US-201 / PIZ-24 — detalhe de uma loja.
@@ -120,7 +142,7 @@ public static class CatalogEndpoints
             var store = await FindStoreAsync(db, id, ct);
             return store is null
                 ? Results.NotFound(new { error = "store_not_found" })
-                : Results.Ok(ToDto(store));
+                : Results.Ok(await ToDtoAsync(db, store, ct));
         });
 
         // US-202 / PIZ-25 — home da loja em uma chamada: loja, promoções,
@@ -135,7 +157,7 @@ public static class CatalogEndpoints
             var store = await FindStoreAsync(db, id, ct);
             if (store is null) return Results.NotFound(new { error = "store_not_found" });
             return Results.Ok(new HomeDto(
-                ToDto(store),
+                await ToDtoAsync(db, store, ct),
                 Promotions: [],
                 Categories: Categories,
                 Stamps: new StampsDto(Current: 0, Goal: 10),

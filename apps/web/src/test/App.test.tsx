@@ -107,7 +107,7 @@ describe('Home da Pizzaria Digital — S1 (loja e catálogo)', () => {
 
     // O aviso da S0 sumiu: o cardápio real é esta entrega.
     expect(screen.queryByText(/chega na Sprint S1/i)).not.toBeInTheDocument()
-    expect(screen.getByText(/Sprint S5 · Rastreio, push e fidelidade/)).toBeInTheDocument()
+    expect(screen.getByText(/Sprint S6 · Resgate de fidelidade, LGPD, horário e relatórios/)).toBeInTheDocument()
   })
 
   it('troca de loja, mostra a loja fechada com aviso e recarrega home e cardápio', async () => {

@@ -261,6 +261,12 @@ describe('Conta — S1 (US-101/102/103)', () => {
       'senha1234',
     )
     await user.type(within(registerSection).getByLabelText('Confirmar senha'), 'senha1234')
+    // S6 — US-104: o cadastro exige o consentimento LGPD.
+    await user.click(
+      within(registerSection).getByLabelText(
+        'Concordo com o tratamento dos meus dados pessoais conforme a LGPD.',
+      ),
+    )
     await user.click(within(registerSection).getByRole('button', { name: 'Criar conta' }))
 
     expect(await screen.findByTestId('user-greeting')).toHaveTextContent('Olá, Ana')
@@ -277,6 +283,11 @@ describe('Conta — S1 (US-101/102/103)', () => {
       'senha1234',
     )
     await user.type(within(registerSection2).getByLabelText('Confirmar senha'), 'senha1234')
+    await user.click(
+      within(registerSection2).getByLabelText(
+        'Concordo com o tratamento dos meus dados pessoais conforme a LGPD.',
+      ),
+    )
     await user.click(within(registerSection2).getByRole('button', { name: 'Criar conta' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/já existe uma conta/i)

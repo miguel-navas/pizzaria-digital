@@ -317,6 +317,36 @@ public sealed class AdminService(AppDbContext db)
         return (coupon, null);
     }
 
+    // --- Horário de funcionamento (S6, US-1004) ---
+
+    /// <summary>
+    /// Atualiza o horário de funcionamento da loja. Campos null = sem mudança
+    /// (hoursJson vazio limpa as janelas por dia). hoursJson inválido →
+    /// 400 invalid_hours (formato {"0":{"open":"18:00","close":"23:00"},...},
+    /// dias 0–6, HH:mm, open &lt; close — ver StoreHours).
+    /// </summary>
+    public async Task<(Store? Store, AdminError? Error)> UpdateStoreHoursAsync(
+        string storeId, bool? isOpen, bool? isPaused, string? hours, string? hoursJson, CancellationToken ct)
+    {
+        var store = await db.Stores.FirstOrDefaultAsync(
+            s => s.Id.ToLower() == storeId.ToLowerInvariant(), ct);
+        if (store is null)
+            return (null, new AdminError("store_not_found", 404, $"Loja {storeId} não encontrada."));
+        if (hoursJson is not null)
+        {
+            var invalid = StoreHours.ValidateHoursJson(hoursJson);
+            if (invalid is not null)
+                return (null, new AdminError("invalid_hours", 400, invalid));
+        }
+        if (isOpen is not null) store.IsOpen = isOpen.Value;
+        if (isPaused is not null) store.IsPaused = isPaused.Value;
+        if (hours is not null) store.Hours = hours.Trim();
+        if (hoursJson is not null)
+            store.HoursJson = string.IsNullOrWhiteSpace(hoursJson) ? null : hoursJson.Trim();
+        await db.SaveChangesAsync(ct);
+        return (store, null);
+    }
+
     // --- Papéis (US-1002) ---
 
     /// <summary>Atribui um papel a um usuário. Só chamado por NetworkAdmin (endpoint).</summary>

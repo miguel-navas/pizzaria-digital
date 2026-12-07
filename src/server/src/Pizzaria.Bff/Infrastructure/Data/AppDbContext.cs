@@ -64,6 +64,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Coupon> Coupons => Set<Coupon>();
     public DbSet<CouponUse> CouponUses => Set<CouponUse>();
     public DbSet<Loyalty.LoyaltyStamp> LoyaltyStamps => Set<Loyalty.LoyaltyStamp>();
+    // S6 (US-903): resgates da pizza grátis.
+    public DbSet<Loyalty.LoyaltyRedemption> LoyaltyRedemptions => Set<Loyalty.LoyaltyRedemption>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -100,6 +102,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.PreferredStoreId).HasMaxLength(50);
             // CPF (S5, US-802): só dígitos, opcional.
             e.Property(x => x.Cpf).HasMaxLength(14);
+            // Consentimento LGPD (S6, US-104).
+            e.Property(x => x.ConsentVersion).HasMaxLength(20);
         });
         modelBuilder.Entity<Address>(e =>
         {
@@ -213,6 +217,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.PromotionDiscount).HasColumnType("decimal(10,2)");
             e.Property(x => x.CouponDiscount).HasColumnType("decimal(10,2)");
             e.Property(x => x.CouponCode).HasMaxLength(50);
+            // Resgate de fidelidade (S6, US-903 — D2).
+            e.Property(x => x.LoyaltyDiscount).HasColumnType("decimal(10,2)");
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.CreatedAt);
         });
@@ -387,6 +393,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasIndex(x => x.UserId);
             e.Property(x => x.Source).HasMaxLength(30).IsRequired();
             e.HasIndex(x => x.EarnedAt);
+            // Resgate (S6, US-903): selo consumido tem RedeemedAt + RedemptionId.
+            e.HasIndex(x => x.RedemptionId);
+        });
+        // Resgates da pizza grátis (S6, US-903 — D2).
+        modelBuilder.Entity<Loyalty.LoyaltyRedemption>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.OrderId).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.Property(x => x.FlavorId).HasMaxLength(50).IsRequired();
+            e.Property(x => x.FlavorName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.StoreId).HasMaxLength(50).IsRequired();
+            e.HasIndex(x => x.RedeemedAt);
         });
     }
 }

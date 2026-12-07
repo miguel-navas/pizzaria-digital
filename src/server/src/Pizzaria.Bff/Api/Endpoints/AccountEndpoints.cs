@@ -15,7 +15,11 @@ namespace Pizzaria.Bff.Api.Endpoints;
 /// </summary>
 public static class AccountEndpoints
 {
-    public record RegisterRequest(string Name, string Email, string? Phone, string Password);
+    /// <summary>
+    /// Cadastro (S6, US-104 — LGPD): Consent é obrigatório (true). Sem
+    /// consentimento, o cadastro é recusado com 400 consent_required.
+    /// </summary>
+    public record RegisterRequest(string Name, string Email, string? Phone, string Password, bool Consent = false);
     public record UpdateProfileRequest(string? Name, string? Phone, string? Cpf = null);
     public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
     public record ResetRequest(string Email);
@@ -27,13 +31,18 @@ public static class AccountEndpoints
         string? Label, string? Street, string? Number, string? Complement, string? Neighborhood,
         string? City, string? State, string? ZipCode, double? Latitude, double? Longitude, bool? IsDefault);
 
-    public record UserDto(Guid Id, string Name, string Email, string? Phone, DateTimeOffset CreatedAt, string Role, string? StoreId, string? Cpf = null);
+    public record UserDto(
+        Guid Id, string Name, string Email, string? Phone, DateTimeOffset CreatedAt,
+        string Role, string? StoreId, string? Cpf = null,
+        DateTimeOffset? ConsentGivenAt = null, string? ConsentVersion = null);
     public record AddressDto(
         Guid Id, string? Label, string Street, string? Number, string? Complement, string? Neighborhood,
         string City, string? State, string ZipCode, double? Latitude, double? Longitude,
         bool IsDefault, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
-    public static UserDto ToDto(AppUser u) => new(u.Id, u.Name, u.Email, u.Phone, u.CreatedAt, u.Role, u.StoreId, u.Cpf);
+    public static UserDto ToDto(AppUser u) => new(
+        u.Id, u.Name, u.Email, u.Phone, u.CreatedAt, u.Role, u.StoreId, u.Cpf,
+        u.ConsentGivenAt, u.ConsentVersion);
 
     public static AddressDto ToDto(Address a) => new(
         a.Id, a.Label, a.Street, a.Number, a.Complement, a.Neighborhood, a.City, a.State,
@@ -72,6 +81,7 @@ public static class AccountEndpoints
         var api = app.MapGroup("/api/account");
 
         // US-101 — cadastro com auto-login. E-mail duplicado → 409.
+        // LGPD (S6, US-104): sem consentimento → 400 consent_required.
         api.MapPost("/register", async (RegisterRequest req, AccountService svc, CancellationToken ct) =>
         {
             var errors = new List<string>();
@@ -81,8 +91,14 @@ public static class AccountEndpoints
             if (ValidatePassword(req.Password) is { } p) errors.AddRange(p);
             if (ValidatePhone(req.Phone) is { } ph) errors.AddRange(ph);
             if (errors.Count > 0) return ValidationError([.. errors]);
+            if (!req.Consent)
+                return Results.BadRequest(new
+                {
+                    error = "consent_required",
+                    detail = "É necessário aceitar os termos de uso e a política de privacidade para criar a conta.",
+                });
 
-            var result = await svc.RegisterAsync(req.Name, req.Email, req.Phone, req.Password, ct);
+            var result = await svc.RegisterAsync(req.Name, req.Email, req.Phone, req.Password, req.Consent, ct);
             if (result is null)
                 return Results.Conflict(new { error = "email_already_registered" });
             var (user, tokens) = result.Value;

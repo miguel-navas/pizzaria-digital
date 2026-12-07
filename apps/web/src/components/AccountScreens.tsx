@@ -2,7 +2,7 @@
 // de senha) e endereços (listar, criar/editar/excluir, definir padrão,
 // geolocalização para latitude/longitude).
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   changePassword,
   createAddress,
@@ -15,6 +15,167 @@ import {
   type AddressInput,
   type User,
 } from '../lib/auth'
+import {
+  deleteAccount,
+  downloadJson,
+  exportMyData,
+  friendlyS6Error,
+} from '../lib/s6'
+
+/**
+ * Meus dados (LGPD) — S6/US-104: exportar os dados da conta em JSON e
+ * excluir a conta (os dados são anonimizados e a ação não pode ser
+ * desfeita). A exclusão pede a senha e uma confirmação; em caso de
+ * sucesso, mostra a confirmação e desconecta a conta em seguida.
+ */
+export function LgpdSection({ onAccountDeleted }: { onAccountDeleted: () => void }) {
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const [exportMessage, setExportMessage] = useState<string | null>(null)
+
+  const [password, setPassword] = useState('')
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleted, setDeleted] = useState(false)
+  const logoutTimerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (logoutTimerRef.current !== null) window.clearTimeout(logoutTimerRef.current)
+    },
+    [],
+  )
+
+  const handleExport = async () => {
+    setExportError(null)
+    setExportMessage(null)
+    setExporting(true)
+    try {
+      const data = await exportMyData()
+      downloadJson(data, 'meus-dados-pizzaria-digital.json')
+      setExportMessage('Seus dados foram exportados e o download do arquivo JSON começou.')
+    } catch (err) {
+      setExportError(friendlyS6Error(err))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    setDeleteError(null)
+    setDeleting(true)
+    try {
+      await deleteAccount(password)
+      setDeleted(true)
+      setConfirmingDelete(false)
+      // Mostra a confirmação antes de desconectar.
+      logoutTimerRef.current = window.setTimeout(() => {
+        onAccountDeleted()
+      }, 2500)
+    } catch (err) {
+      setDeleteError(friendlyS6Error(err))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  if (deleted) {
+    return (
+      <section aria-label="Meus dados (LGPD)">
+        <h3>Meus dados (LGPD)</h3>
+        <p className="success-message" role="status">
+          Conta excluída com sucesso. Seus dados foram anonimizados. Você será
+          desconectado em instantes.
+        </p>
+      </section>
+    )
+  }
+
+  return (
+    <section aria-label="Meus dados (LGPD)">
+      <h3>Meus dados (LGPD)</h3>
+      <p>
+        Você pode baixar uma cópia dos seus dados ou excluir sua conta a
+        qualquer momento, conforme a Lei Geral de Proteção de Dados (LGPD).
+      </p>
+      <button
+        type="button"
+        className="secondary-button"
+        onClick={() => void handleExport()}
+        disabled={exporting}
+      >
+        {exporting ? 'Exportando…' : 'Exportar meus dados'}
+      </button>
+      {exportError && (
+        <p className="error-message" role="alert">
+          {exportError}
+        </p>
+      )}
+      {exportMessage && (
+        <p className="success-message" role="status">
+          {exportMessage}
+        </p>
+      )}
+
+      <h4>Excluir minha conta</h4>
+      {!confirmingDelete ? (
+        <button
+          type="button"
+          className="link-button danger"
+          onClick={() => setConfirmingDelete(true)}
+        >
+          Excluir minha conta
+        </button>
+      ) : (
+        <div>
+          <p className="error-message" role="alert">
+            Atenção: ao excluir sua conta, seus dados serão anonimizados e
+            esta ação não pode ser desfeita. Seus pedidos e selos não poderão
+            ser recuperados.
+          </p>
+          <div className="form-field">
+            <label htmlFor="lgpd-delete-password">Senha atual (para confirmar)</label>
+            <input
+              id="lgpd-delete-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+            />
+          </div>
+          {deleteError && (
+            <p className="error-message" role="alert">
+              {deleteError}
+            </p>
+          )}
+          <div className="profile-actions">
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => void handleDelete()}
+              disabled={deleting || password.trim() === ''}
+            >
+              {deleting ? 'Excluindo…' : 'Confirmar exclusão da conta'}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setConfirmingDelete(false)
+                setDeleteError(null)
+                setPassword('')
+              }}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Algo deu errado. Tente novamente.'
@@ -206,6 +367,9 @@ export function ProfileScreen({
           Sair da conta
         </button>
       </div>
+
+      {/* S6 — US-104: exportar dados e excluir a conta (LGPD). */}
+      <LgpdSection onAccountDeleted={onLogout} />
     </section>
   )
 }
