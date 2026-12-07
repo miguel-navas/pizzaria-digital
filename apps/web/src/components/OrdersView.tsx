@@ -34,6 +34,7 @@ import {
   isCancellable,
   type OrderDelivery,
 } from '../lib/s4'
+import OrderTrackingView from './OrderTrackingView'
 
 export default function OrdersView() {
   const [orders, setOrders] = useState<OrderSummary[]>([])
@@ -55,6 +56,9 @@ export default function OrdersView() {
 
   // US-602 — entrega terceirizada (endpoint separado do detalhe).
   const [delivery, setDelivery] = useState<OrderDelivery | null>(null)
+
+  // S5 — US-701: rastreio em tempo real do pedido selecionado.
+  const [trackingOrderId, setTrackingOrderId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -156,6 +160,16 @@ export default function OrdersView() {
     (delivery !== null || (selected?.delivery !== undefined && selected?.delivery !== null))
   const tracking = delivery ?? selected?.delivery ?? null
 
+  // S5 — US-701: a tela de rastreio substitui a lista enquanto aberta.
+  if (trackingOrderId) {
+    return (
+      <OrderTrackingView
+        orderId={trackingOrderId}
+        onBack={() => setTrackingOrderId(null)}
+      />
+    )
+  }
+
   return (
     <section className="orders" aria-label="Meus pedidos">
       <h2>Meus pedidos</h2>
@@ -189,6 +203,14 @@ export default function OrdersView() {
                 aria-expanded={selectedId === order.orderId}
               >
                 {selectedId === order.orderId ? 'Fechar detalhe' : 'Ver detalhe'}
+              </button>
+              {/* S5 — US-701: abre o rastreio em tempo real do pedido. */}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setTrackingOrderId(order.orderId)}
+              >
+                Acompanhar
               </button>
             </li>
           ))}

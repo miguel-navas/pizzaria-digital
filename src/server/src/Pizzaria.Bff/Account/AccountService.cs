@@ -168,12 +168,22 @@ public sealed class AccountService(AppDbContext db, TokenService tokens, JwtOpti
     public Task<AppUser?> GetUserAsync(Guid userId, CancellationToken ct) =>
         db.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
 
-    public async Task<AppUser?> UpdateProfileAsync(Guid userId, string? name, string? phone, CancellationToken ct)
+    /// <summary>
+    /// Atualiza o perfil. CPF (S5, US-802): opcional; vazio limpa; senão é
+    /// normalizado p/ só dígitos e deve ter 11 dígitos (o raw aceito tem no
+    /// máximo 14 caracteres, p/ caber o formato "123.456.789-09").
+    /// </summary>
+    public async Task<AppUser?> UpdateProfileAsync(Guid userId, string? name, string? phone, string? cpf, CancellationToken ct)
     {
         var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null) return null;
         if (name is not null) user.Name = name.Trim();
         if (phone is not null) user.Phone = PasswordHasher.NormalizePhone(phone);
+        if (cpf is not null)
+        {
+            var digits = new string(cpf.Where(char.IsDigit).ToArray());
+            user.Cpf = digits.Length == 0 ? null : digits;
+        }
         user.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         return user;

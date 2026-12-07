@@ -6,6 +6,7 @@ using Pizzaria.Bff.Account;
 using Pizzaria.Bff.Api.Endpoints;
 using Pizzaria.Bff.Carts;
 using Pizzaria.Bff.Catalog;
+using Pizzaria.Bff.Checkout;
 using Pizzaria.Bff.Infrastructure.Data;
 
 namespace Pizzaria.Bff.Admin;
@@ -190,12 +191,15 @@ public sealed class AdminService(AppDbContext db)
 
     public async Task<(Promotion? Promotion, AdminError? Error)> CreatePromotionAsync(
         string storeId, string name, string? description, string discountType, decimal discountValue,
-        DateTimeOffset validFrom, DateTimeOffset validTo, bool active, CancellationToken ct)
+        DateTimeOffset validFrom, DateTimeOffset validTo, bool active,
+        string? weekdays, string? size, string? category, CancellationToken ct)
     {
         var storeError = await StoreExistsAsync(storeId, ct);
         if (storeError is not null) return (null, storeError);
         var shape = ValidatePromotion(name, discountType, discountValue, validFrom, validTo);
         if (shape is not null) return (null, shape);
+        var scope = ValidatePromotionScope(weekdays, size, category);
+        if (scope is not null) return (null, scope);
         var promo = new Promotion
         {
             StoreId = storeId,
@@ -206,6 +210,9 @@ public sealed class AdminService(AppDbContext db)
             ValidFrom = validFrom,
             ValidTo = validTo,
             Active = active,
+            Weekdays = NormalizeWeekdays(weekdays),
+            Size = string.IsNullOrWhiteSpace(size) ? null : size.Trim().ToUpperInvariant(),
+            Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim().ToLowerInvariant(),
         };
         db.Promotions.Add(promo);
         await db.SaveChangesAsync(ct);
@@ -214,7 +221,8 @@ public sealed class AdminService(AppDbContext db)
 
     public async Task<(Promotion? Promotion, AdminError? Error)> UpdatePromotionAsync(
         string storeId, Guid promotionId, string? name, string? description, string? discountType,
-        decimal? discountValue, DateTimeOffset? validFrom, DateTimeOffset? validTo, bool? active, CancellationToken ct)
+        decimal? discountValue, DateTimeOffset? validFrom, DateTimeOffset? validTo, bool? active,
+        string? weekdays, string? size, string? category, CancellationToken ct)
     {
         var promo = await db.Promotions.FirstOrDefaultAsync(p => p.Id == promotionId && p.StoreId == storeId, ct);
         if (promo is null)
@@ -223,6 +231,8 @@ public sealed class AdminService(AppDbContext db)
             name ?? promo.Name, discountType ?? promo.DiscountType, discountValue ?? promo.DiscountValue,
             validFrom ?? promo.ValidFrom, validTo ?? promo.ValidTo);
         if (shape is not null) return (null, shape);
+        var scope = ValidatePromotionScope(weekdays ?? promo.Weekdays, size ?? promo.Size, category ?? promo.Category);
+        if (scope is not null) return (null, scope);
         if (name is not null) promo.Name = name.Trim();
         if (description is not null) promo.Description = description.Trim();
         if (discountType is not null) promo.DiscountType = discountType.ToLowerInvariant();
@@ -230,6 +240,9 @@ public sealed class AdminService(AppDbContext db)
         if (validFrom is not null) promo.ValidFrom = validFrom.Value;
         if (validTo is not null) promo.ValidTo = validTo.Value;
         if (active is not null) promo.Active = active.Value;
+        if (weekdays is not null) promo.Weekdays = NormalizeWeekdays(weekdays);
+        if (size is not null) promo.Size = string.IsNullOrWhiteSpace(size) ? null : size.Trim().ToUpperInvariant();
+        if (category is not null) promo.Category = string.IsNullOrWhiteSpace(category) ? null : category.Trim().ToLowerInvariant();
         promo.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         return (promo, null);
@@ -242,6 +255,63 @@ public sealed class AdminService(AppDbContext db)
         db.Promotions.Remove(promo);
         await db.SaveChangesAsync(ct);
         return true;
+    }
+
+    // --- Cupons (US-802) ---
+
+    /// <summary>Cupons (rede toda — sem loja). Mais recentes primeiro.</summary>
+    public Task<List<Coupon>> ListCouponsAsync(CancellationToken ct) =>
+        db.Coupons.AsNoTracking().OrderByDescending(c => c.CreatedAt).ToListAsync(ct);
+
+    public async Task<(Coupon? Coupon, AdminError? Error)> CreateCouponAsync(
+        string code, string discountType, decimal discountValue,
+        DateTimeOffset validFrom, DateTimeOffset validTo,
+        int? maxUses, int? maxUsesPerCpf, CancellationToken ct)
+    {
+        var normalized = CouponService.NormalizeCode(code);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return (null, new AdminError("invalid_request", 400, "code é obrigatório."));
+        if (!CouponTypes.All.Contains(discountType, StringComparer.OrdinalIgnoreCase))
+            return (null, new AdminError("invalid_discount_type", 400,
+                "discountType inválido (válidos: percent, fixed, free_shipping)."));
+        var type = discountType.ToLowerInvariant();
+        if (type == CouponTypes.Percent && (discountValue <= 0 || discountValue > 100))
+            return (null, new AdminError("invalid_discount_value", 400, "Desconto percentual deve estar entre 0 e 100."));
+        if (type == CouponTypes.Fixed && discountValue <= 0)
+            return (null, new AdminError("invalid_discount_value", 400, "Desconto fixo deve ser maior que zero."));
+        if (validTo <= validFrom)
+            return (null, new AdminError("invalid_validity", 400, "validTo deve ser maior que validFrom."));
+        if (maxUses is not null && maxUses.Value < 1)
+            return (null, new AdminError("invalid_request", 400, "maxUses deve ser maior que zero (ou null = ilimitado)."));
+        if (maxUsesPerCpf is not null && maxUsesPerCpf.Value < 1)
+            return (null, new AdminError("invalid_request", 400, "maxUsesPerCpf deve ser maior que zero (ou null = ilimitado)."));
+        if (await db.Coupons.AnyAsync(c => c.Code == normalized, ct))
+            return (null, new AdminError("coupon_already_exists", 400, $"Já existe um cupom '{normalized}'."));
+        var coupon = new Coupon
+        {
+            Code = normalized,
+            DiscountType = type,
+            // free_shipping ignora o valor (grava 0).
+            DiscountValue = type == CouponTypes.FreeShipping ? 0m : discountValue,
+            ValidFrom = validFrom,
+            ValidTo = validTo,
+            MaxUses = maxUses,
+            MaxUsesPerCpf = maxUsesPerCpf,
+            Active = true,
+        };
+        db.Coupons.Add(coupon);
+        await db.SaveChangesAsync(ct);
+        return (coupon, null);
+    }
+
+    public async Task<(Coupon? Coupon, AdminError? Error)> DeactivateCouponAsync(Guid couponId, CancellationToken ct)
+    {
+        var coupon = await db.Coupons.FirstOrDefaultAsync(c => c.Id == couponId, ct);
+        if (coupon is null)
+            return (null, new AdminError("coupon_not_found", 404, $"Cupom {couponId} não encontrado."));
+        coupon.Active = false;
+        await db.SaveChangesAsync(ct);
+        return (coupon, null);
     }
 
     // --- Papéis (US-1002) ---
@@ -308,6 +378,36 @@ public sealed class AdminService(AppDbContext db)
         if (validTo <= validFrom)
             return new AdminError("invalid_validity", 400, "validTo deve ser maior que validFrom.");
         return null;
+    }
+
+    /// <summary>Valida o escopo da promoção automática (S5, US-801): Size só P/M/G; Weekdays só 0–6.</summary>
+    private static AdminError? ValidatePromotionScope(string? weekdays, string? size, string? category)
+    {
+        if (!string.IsNullOrWhiteSpace(size)
+            && size.Trim().ToUpperInvariant() is not ("P" or "M" or "G"))
+            return new AdminError("invalid_size", 400, "size inválido (válidos: P, M, G).");
+        if (!string.IsNullOrWhiteSpace(weekdays))
+        {
+            var parts = weekdays.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length == 0
+                || parts.Any(p => !int.TryParse(p, out var day) || day < 0 || day > 6))
+                return new AdminError("invalid_weekdays", 400,
+                    "weekdays inválido: use dias 0–6 separados por vírgula (0=domingo).");
+        }
+        if (!string.IsNullOrWhiteSpace(category)
+            && !CatalogEndpoints.Categories.Contains(category.Trim(), StringComparer.OrdinalIgnoreCase))
+            return new AdminError("invalid_category", 400,
+                $"category inválida: {category} (válidas: {string.Join(", ", CatalogEndpoints.Categories)}).");
+        return null;
+    }
+
+    /// <summary>Normaliza Weekdays p/ "0,1,2" (sem espaços, sem duplicatas, ordenado).</summary>
+    private static string? NormalizeWeekdays(string? weekdays)
+    {
+        if (string.IsNullOrWhiteSpace(weekdays)) return null;
+        var days = weekdays.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(int.Parse).Distinct().OrderBy(d => d);
+        return string.Join(",", days);
     }
 
     /// <summary>Slug simples p/ id de item/produto: minúsculas, sem acento, espaços → hífen.</summary>

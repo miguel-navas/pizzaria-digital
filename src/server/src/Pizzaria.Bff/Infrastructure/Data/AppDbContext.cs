@@ -55,6 +55,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<Delivery.DeliveryZone> DeliveryZones => Set<Delivery.DeliveryZone>();
     public DbSet<Delivery.Dispatch> Dispatches => Set<Delivery.Dispatch>();
     public DbSet<Admin.Promotion> Promotions => Set<Admin.Promotion>();
+    // S5 (US-701–US-704, US-801/US-802, US-901/US-902).
+    public DbSet<OrderEvent> OrderEvents => Set<OrderEvent>();
+    public DbSet<Delivery.DeliveryEvent> DeliveryEvents => Set<Delivery.DeliveryEvent>();
+    public DbSet<Push.PushSubscription> PushSubscriptions => Set<Push.PushSubscription>();
+    public DbSet<Push.PushDelivery> PushDeliveries => Set<Push.PushDelivery>();
+    public DbSet<Notifications.NotificationLog> NotificationLogs => Set<Notifications.NotificationLog>();
+    public DbSet<Coupon> Coupons => Set<Coupon>();
+    public DbSet<CouponUse> CouponUses => Set<CouponUse>();
+    public DbSet<Loyalty.LoyaltyStamp> LoyaltyStamps => Set<Loyalty.LoyaltyStamp>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -89,6 +98,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Role).HasMaxLength(30).IsRequired();
             e.Property(x => x.StoreId).HasMaxLength(50);
             e.Property(x => x.PreferredStoreId).HasMaxLength(50);
+            // CPF (S5, US-802): só dígitos, opcional.
+            e.Property(x => x.Cpf).HasMaxLength(14);
         });
         modelBuilder.Entity<Address>(e =>
         {
@@ -198,8 +209,22 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.PickupCode).HasMaxLength(4);
             e.Property(x => x.CancellationReason).HasMaxLength(500);
             e.Property(x => x.CancelledByUserId).HasMaxLength(200);
+            // Descontos (S5, US-801/US-802).
+            e.Property(x => x.PromotionDiscount).HasColumnType("decimal(10,2)");
+            e.Property(x => x.CouponDiscount).HasColumnType("decimal(10,2)");
+            e.Property(x => x.CouponCode).HasMaxLength(50);
             e.HasIndex(x => x.UserId);
             e.HasIndex(x => x.CreatedAt);
+        });
+        // Linha do tempo do pedido (S5, US-701).
+        modelBuilder.Entity<OrderEvent>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Order).WithMany().HasForeignKey(x => x.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            e.HasIndex(x => x.OrderId);
+            e.HasIndex(x => x.At);
         });
         modelBuilder.Entity<OrderItem>(e =>
         {
@@ -264,7 +289,23 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Partner).HasMaxLength(100).IsRequired();
             e.Property(x => x.TrackingCode).HasMaxLength(100).IsRequired();
             e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            // Prova de entrega (S5, US-702).
+            e.Property(x => x.ProofType).HasMaxLength(20);
+            e.Property(x => x.ProofDetail).HasMaxLength(500);
             e.HasIndex(x => x.TrackingCode);
+        });
+        // Eventos do parceiro de entrega (S5, US-702).
+        modelBuilder.Entity<DeliveryEvent>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Dispatch).WithMany().HasForeignKey(x => x.DispatchId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.Event).HasMaxLength(20).IsRequired();
+            e.Property(x => x.ProofType).HasMaxLength(20);
+            e.Property(x => x.ProofDetail).HasMaxLength(500);
+            e.HasIndex(x => x.OrderId);
+            e.HasIndex(x => x.DispatchId);
+            e.HasIndex(x => x.At);
         });
         // Promoções por loja (S4, US-1002).
         modelBuilder.Entity<Promotion>(e =>
@@ -275,8 +316,77 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Description).HasMaxLength(500);
             e.Property(x => x.DiscountType).HasMaxLength(20).IsRequired();
             e.Property(x => x.DiscountValue).HasColumnType("decimal(10,2)");
+            // Escopo da promoção automática (S5, US-801).
+            e.Property(x => x.Weekdays).HasMaxLength(30);
+            e.Property(x => x.Size).HasMaxLength(2);
+            e.Property(x => x.Category).HasMaxLength(50);
             e.HasIndex(x => x.StoreId);
             e.HasIndex(x => x.Active);
+        });
+        // Web Push (S5, US-703).
+        modelBuilder.Entity<Push.PushSubscription>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.UserId).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Endpoint).HasMaxLength(500).IsRequired();
+            e.Property(x => x.P256dh).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Auth).HasMaxLength(200).IsRequired();
+            e.HasIndex(x => new { x.UserId, x.Endpoint }).IsUnique();
+            e.HasIndex(x => x.UserId);
+        });
+        modelBuilder.Entity<Push.PushDelivery>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Body).HasMaxLength(500).IsRequired();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.OrderId);
+            e.HasIndex(x => x.SentAt);
+        });
+        // Notificações transacionais (S5, US-704).
+        modelBuilder.Entity<Notifications.NotificationLog>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Channel).HasMaxLength(20).IsRequired();
+            e.Property(x => x.Kind).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Recipient).HasMaxLength(320).IsRequired();
+            e.Property(x => x.Content).HasMaxLength(1000).IsRequired();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.OrderId);
+            e.HasIndex(x => x.SentAt);
+        });
+        // Cupons (S5, US-802).
+        modelBuilder.Entity<Coupon>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Code).HasMaxLength(50).IsRequired();
+            e.HasIndex(x => x.Code).IsUnique();
+            e.Property(x => x.DiscountType).HasMaxLength(20).IsRequired();
+            e.Property(x => x.DiscountValue).HasColumnType("decimal(10,2)");
+            e.HasIndex(x => x.Active);
+            e.HasIndex(x => x.ValidTo);
+        });
+        modelBuilder.Entity<CouponUse>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasOne(x => x.Coupon).WithMany().HasForeignKey(x => x.CouponId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // Um pedido usa cada cupom no máximo 1 vez (idempotência do uso).
+            e.HasIndex(x => new { x.CouponId, x.OrderId }).IsUnique();
+            e.Property(x => x.Cpf).HasMaxLength(14);
+            e.HasIndex(x => x.CouponId);
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.UsedAt);
+        });
+        // Selos de fidelidade (S5, US-901 — D2: 1 selo por pedido, nunca 2).
+        modelBuilder.Entity<Loyalty.LoyaltyStamp>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.OrderId).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.Property(x => x.Source).HasMaxLength(30).IsRequired();
+            e.HasIndex(x => x.EarnedAt);
         });
     }
 }

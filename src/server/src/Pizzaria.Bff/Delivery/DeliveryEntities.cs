@@ -61,7 +61,34 @@ public sealed class Dispatch
     public required string TrackingCode { get; set; }
     /// <summary>Status — ver <see cref="DispatchStatuses"/>.</summary>
     public required string Status { get; set; }
+    /// <summary>Tipo da prova de entrega (S5, US-702): "signature"|"photo"|"code".</summary>
+    public string? ProofType { get; set; }
+    /// <summary>Detalhe da prova (ex.: nome de quem assinou, URL da foto, código).</summary>
+    public string? ProofDetail { get; set; }
+    /// <summary>Quando a entrega foi confirmada (evento "delivered").</summary>
+    public DateTimeOffset? DeliveredAt { get; set; }
     public DateTimeOffset RequestedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public Checkout.Order? Order { get; set; }
+}
+
+/// <summary>
+/// Evento do parceiro de entrega (S5, US-702). Um por tipo por pedido
+/// (idempotente: um segundo "delivered" não cria outro registro nem muda
+/// nada). "collected" = o entregador retirou o pedido na loja;
+/// "delivered" = entregue ao cliente, com prova (ProofType/ProofDetail).
+/// </summary>
+public sealed class DeliveryEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required Guid DispatchId { get; set; }
+    public required Guid OrderId { get; set; }
+    /// <summary>"collected" | "delivered".</summary>
+    public required string Event { get; set; }
+    public DateTimeOffset At { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Tipo da prova de entrega ("signature"|"photo"|"code") — só em "delivered" na prática.</summary>
+    public string? ProofType { get; set; }
+    /// <summary>Detalhe da prova.</summary>
+    public string? ProofDetail { get; set; }
+    public Dispatch? Dispatch { get; set; }
 }

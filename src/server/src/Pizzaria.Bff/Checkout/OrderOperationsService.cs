@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Pizzaria.Bff.Checkout;
 using Pizzaria.Bff.Delivery;
 using Pizzaria.Bff.Infrastructure.Data;
+using Pizzaria.Bff.Loyalty;
+using Pizzaria.Bff.Tracking;
 
 namespace Pizzaria.Bff.Checkout;
 
@@ -13,7 +15,8 @@ public sealed record OrderOperationError(string Code, int StatusCode, string Det
 
 /// <summary>
 /// Operações sobre pedidos depois de criados (S4 — US-505 cancelamento,
-/// US-602 parceiro de entrega, US-603 retirada, US-1001 KDS).
+/// US-602 parceiro de entrega, US-603 retirada, US-1001 KDS;
+/// S5 — US-701 linha do tempo, US-702 eventos do parceiro, US-901 selos).
 ///
 /// REGRA DE CANCELAMENTO (US-505), decidida e documentada aqui:
 /// - cliente dono pode cancelar: awaiting_payment e confirmed;
@@ -29,7 +32,8 @@ public sealed record OrderOperationError(string Code, int StatusCode, string Det
 /// O estorno é feito ANTES de persistir: se o provedor falhar, NADA muda
 /// (502 payment_refund_failed) e o cancelamento pode ser tentado de novo.
 /// Toda mudança de estado publica no outbox NA MESMA transação (OrderCancelled,
-/// OrderPreparing, OrderReady, DeliveryDispatched, OrderPickedUp).
+/// OrderPreparing, OrderReady, DeliveryDispatched, OrderPickedUp) E registra
+/// o evento de timeline + SignalR (S5, US-701) via OrderStatusTracker.
 ///
 /// KDS (US-1001): accept confirmed → preparing; reject confirmed → cancelled
 /// (com motivo; se já pago, estorna — mesmo caminho do cancelamento);
@@ -37,9 +41,14 @@ public sealed record OrderOperationError(string Code, int StatusCode, string Det
 /// fica pronto p/ retirar) e ready → out_for_delivery (só entrega, exige
 /// acionamento registrado). Não existe impressora real: a comanda é só dados
 /// (o endpoint de ticket devolve o conteúdo imprimível).
+///
+/// ENTREGA (S5, US-702): eventos do parceiro ("collected"/"delivered") —
+/// ver RecordDeliveryEventAsync. A conclusão do pedido (delivered ou
+/// picked_up) credita 1 selo de fidelidade na mesma transação (US-901, D2).
 /// </summary>
 public sealed class OrderOperationsService(
     AppDbContext db, IMercadoPagoClient mercadoPago, IDeliveryPartnerClient deliveryPartner,
+    OrderStatusTracker tracker, LoyaltyService loyalty,
     ILogger<OrderOperationsService> logger)
 {
     // --- Cancelamento (US-505) ---
@@ -106,7 +115,9 @@ public sealed class OrderOperationsService(
         order.Status = OrderStatuses.Preparing;
         order.UpdatedAt = DateTimeOffset.UtcNow;
         AddOutbox("OrderPreparing", order, new { status = order.Status });
+        await tracker.TrackAsync(order, null, ct);
         await db.SaveChangesAsync(ct);
+        await tracker.BroadcastAsync(ct);
         logger.LogInformation("Pedido {OrderNumber} aceito pelo KDS (confirmed → preparing)", order.Number);
         return (order, null);
     }
@@ -130,7 +141,10 @@ public sealed class OrderOperationsService(
             Dispatch? dispatch = null;
             if (order.Fulfillment == "delivery")
                 dispatch = await DispatchAsync(order, ct);
+            // Retirada pronta → gatilho pickup_ready (código no conteúdo, US-704).
+            await tracker.TrackAsync(order, order.Fulfillment == "pickup" ? "pickup_ready" : null, ct);
             await db.SaveChangesAsync(ct);
+            await tracker.BroadcastAsync(ct);
             logger.LogInformation("Pedido {OrderNumber} pronto (preparing → ready, {Fulfillment})", order.Number, order.Fulfillment);
             return (order, dispatch, null);
         }
@@ -142,7 +156,9 @@ public sealed class OrderOperationsService(
             order.Status = OrderStatuses.OutForDelivery;
             order.UpdatedAt = DateTimeOffset.UtcNow;
             AddOutbox("OrderOutForDelivery", order, new { status = order.Status, trackingCode = dispatch.TrackingCode });
+            await tracker.TrackAsync(order, "out_for_delivery", ct);
             await db.SaveChangesAsync(ct);
+            await tracker.BroadcastAsync(ct);
             return (order, dispatch, null);
         }
 
@@ -169,15 +185,122 @@ public sealed class OrderOperationsService(
         order.Status = OrderStatuses.PickedUp;
         order.UpdatedAt = DateTimeOffset.UtcNow;
         AddOutbox("OrderPickedUp", order, new { status = order.Status });
+        // Conclusão do pedido → 1 selo, na mesma transação (US-901, D2).
+        await loyalty.CreditForOrderAsync(order, ct);
+        await tracker.TrackAsync(order, null, ct);
         await db.SaveChangesAsync(ct);
+        await tracker.BroadcastAsync(ct);
         logger.LogInformation("Pedido {OrderNumber} retirado no balcão (ready → picked_up)", order.Number);
         return (order, null);
     }
 
-    // --- Entrega (US-602) ---
+    // --- Entrega (US-602 / US-702) ---
 
     public Task<Dispatch?> GetDispatchAsync(Guid orderId, CancellationToken ct) =>
         db.Dispatches.AsNoTracking().FirstOrDefaultAsync(d => d.OrderId == orderId, ct);
+
+    public Task<List<DeliveryEvent>> DeliveryEventsAsync(Guid orderId, CancellationToken ct) =>
+        db.DeliveryEvents.AsNoTracking()
+            .Where(e => e.OrderId == orderId)
+            .OrderBy(e => e.At)
+            .ToListAsync(ct);
+
+    /// <summary>
+    /// Evento do parceiro de entrega (S5, US-702). Só admin da loja (o
+    /// endpoint já garantiu o papel).
+    /// - "collected": Dispatch → in_transit; se o pedido está ready, vai
+    ///   para out_for_delivery (outbox OrderOutForDelivery + gatilho
+    ///   out_for_delivery) + outbox DeliveryCollected;
+    /// - "delivered": pedido out_for_delivery → delivered; Dispatch →
+    ///   delivered + DeliveredAt + prova; outbox OrderDelivered; 1 selo
+    ///   (US-901) na mesma transação;
+    /// - idempotente: evento repetido do mesmo tipo retorna o estado atual
+    ///   sem duplicar nada (nem DeliveryEvent, nem selo, nem outbox);
+    /// - transições inválidas → 400 invalid_order_transition.
+    /// </summary>
+    public async Task<(Order? Order, Dispatch? Dispatch, List<DeliveryEvent>? Events, OrderOperationError? Error)> RecordDeliveryEventAsync(
+        Guid orderId, string storeId, string eventType, string? proofType, string? proofDetail, CancellationToken ct)
+    {
+        var order = await LoadOrderForStoreAsync(orderId, storeId, ct);
+        if (order is null)
+            return (null, null, null, new OrderOperationError("order_not_found", 404, $"Pedido {orderId} não encontrado nesta loja."));
+        if (eventType is not ("collected" or "delivered"))
+            return (null, null, null, new OrderOperationError("invalid_delivery_event", 400,
+                "event deve ser \"collected\" ou \"delivered\"."));
+        if (proofType is not null && proofType is not ("signature" or "photo" or "code"))
+            return (null, null, null, new OrderOperationError("invalid_proof_type", 400,
+                "proofType inválido (válidos: signature, photo, code)."));
+        if (order.Fulfillment != "delivery")
+            return (null, null, null, new OrderOperationError("invalid_fulfillment", 400,
+                "Eventos de entrega só valem para pedidos de entrega (delivery)."));
+        var dispatch = await db.Dispatches.FirstOrDefaultAsync(d => d.OrderId == order.Id, ct);
+        if (dispatch is null)
+            return (null, null, null, new OrderOperationError("delivery_not_found", 404,
+                "Este pedido ainda não foi acionado para entrega (só após ficar ready)."));
+        // Idempotência: o mesmo tipo de evento já registrado → estado atual.
+        if (await db.DeliveryEvents.AnyAsync(e => e.OrderId == order.Id && e.Event == eventType, ct))
+            return (order, dispatch, await DeliveryEventsAsync(order.Id, ct), null);
+
+        if (eventType == "collected")
+        {
+            if (order.Status is not (OrderStatuses.Ready or OrderStatuses.OutForDelivery))
+                return (null, null, null, new OrderOperationError("invalid_order_transition", 400,
+                    $"Só é possível registrar a coleta de um pedido ready ou out_for_delivery (status atual: {order.Status})."));
+            dispatch.Status = DispatchStatuses.InTransit;
+            dispatch.UpdatedAt = DateTimeOffset.UtcNow;
+            string? kind = null;
+            if (order.Status == OrderStatuses.Ready)
+            {
+                order.Status = OrderStatuses.OutForDelivery;
+                order.UpdatedAt = DateTimeOffset.UtcNow;
+                AddOutbox("OrderOutForDelivery", order, new { status = order.Status, trackingCode = dispatch.TrackingCode });
+                kind = "out_for_delivery";
+            }
+            db.DeliveryEvents.Add(new DeliveryEvent
+            {
+                DispatchId = dispatch.Id,
+                OrderId = order.Id,
+                Event = "collected",
+                ProofType = proofType,
+                ProofDetail = proofDetail,
+            });
+            AddOutbox("DeliveryCollected", order, new { trackingCode = dispatch.TrackingCode, status = dispatch.Status });
+            await tracker.TrackAsync(order, kind, ct);
+            await db.SaveChangesAsync(ct);
+            await tracker.BroadcastAsync(ct);
+            logger.LogInformation("Pedido {OrderNumber} coletado pelo parceiro ({Status})", order.Number, order.Status);
+            return (order, dispatch, await DeliveryEventsAsync(order.Id, ct), null);
+        }
+
+        // delivered
+        if (order.Status != OrderStatuses.OutForDelivery)
+            return (null, null, null, new OrderOperationError("invalid_order_transition", 400,
+                $"Só é possível registrar a entrega de um pedido out_for_delivery (status atual: {order.Status})."));
+        order.Status = OrderStatuses.Delivered;
+        order.UpdatedAt = DateTimeOffset.UtcNow;
+        dispatch.Status = DispatchStatuses.Delivered;
+        dispatch.DeliveredAt = DateTimeOffset.UtcNow;
+        dispatch.ProofType = proofType;
+        dispatch.ProofDetail = proofDetail;
+        dispatch.UpdatedAt = DateTimeOffset.UtcNow;
+        db.DeliveryEvents.Add(new DeliveryEvent
+        {
+            DispatchId = dispatch.Id,
+            OrderId = order.Id,
+            Event = "delivered",
+            ProofType = proofType,
+            ProofDetail = proofDetail,
+        });
+        AddOutbox("OrderDelivered", order, new { status = order.Status, trackingCode = dispatch.TrackingCode });
+        // Conclusão do pedido → 1 selo, na mesma transação (US-901, D2).
+        await loyalty.CreditForOrderAsync(order, ct);
+        await tracker.TrackAsync(order, null, ct);
+        await db.SaveChangesAsync(ct);
+        await tracker.BroadcastAsync(ct);
+        logger.LogInformation("Pedido {OrderNumber} entregue (out_for_delivery → delivered, prova {ProofType})",
+            order.Number, proofType ?? "—");
+        return (order, dispatch, await DeliveryEventsAsync(order.Id, ct), null);
+    }
 
     // --- Internos ---
 
@@ -268,7 +391,9 @@ public sealed class OrderOperationsService(
             refundId = refund?.Id,
             reason = order.CancellationReason,
         });
+        await tracker.TrackAsync(order, null, ct);
         await db.SaveChangesAsync(ct);
+        await tracker.BroadcastAsync(ct);
         logger.LogInformation("Pedido {OrderNumber} cancelado ({Status}){Refund}",
             order.Number, order.Status, refund is null ? "" : " com estorno aprovado");
         return (order, refund, null);

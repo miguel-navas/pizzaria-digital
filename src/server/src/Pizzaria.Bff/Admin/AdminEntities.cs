@@ -1,17 +1,20 @@
 namespace Pizzaria.Bff.Admin;
 
 /// <summary>
-/// Promoção de uma loja (S4, US-1002). Desenho mínimo, documentado:
-/// - tipo "percent": desconto percentual (0 &lt; valor &le; 100) sobre o pedido;
-/// - tipo "fixed": desconto fixo em R$ (&gt; 0) sobre o pedido;
+/// Promoção de uma loja (S4, US-1002; escopo por item/categoria/tamanho e
+/// motor de aplicação no checkout em S5, US-801). Desenho:
+/// - tipo "percent": desconto percentual (0 &lt; valor &le; 100) sobre o
+///   subtotal dos itens elegíveis;
+/// - tipo "fixed": desconto fixo em R$ (&gt; 0) sobre o subtotal total
+///   (limitado ao subtotal), desde que haja ao menos 1 item elegível;
 /// - validade: [ValidFrom, ValidTo] + flag Active. Só vale quando ativa E
-///   dentro da validade (o GET público já filtra).
-/// - SEM escopo por item/categoria nesta sprint (aplica-se ao pedido todo
-///   quando o motor de promoções chegar, em S5/US-801). O campo não existe
-///   para não fingir um recorte que o checkout não aplica.
-/// NESTA SPRINT a promoção é SÓ cadastro e consulta: o checkout NÃO aplica
-/// desconto (o motor de promoções é S5). Criar a promoção não muda nenhum
-/// preço — documentado para não gerar expectativa no front.
+///   dentro da validade;
+/// - escopo (US-801): Weekdays (0=domingo, null = qualquer dia), Size
+///   ("P"|"M"|"G", null = qualquer — só pizzas entram em promoção por Size)
+///   e Category (categoria do sabor, ou Kind do produto avulso; null =
+///   qualquer). O motor (PromotionEngine) escolhe a melhor promoção
+///   aplicável (maior desconto; desempate: a mais antiga) e o checkout a
+///   aplica — ver CheckoutService.
 /// </summary>
 public sealed class Promotion
 {
@@ -26,6 +29,20 @@ public sealed class Promotion
     public DateTimeOffset ValidFrom { get; set; }
     public DateTimeOffset ValidTo { get; set; }
     public bool Active { get; set; } = true;
+    /// <summary>
+    /// Dias da semana em que a promoção vale (S5, US-801): "1,2,3,4,5,6,0"
+    /// com 0=domingo; null = qualquer dia. O motor (PromotionEngine) casa
+    /// com o DayOfWeek da data do checkout (UTC).
+    /// </summary>
+    public string? Weekdays { get; set; }
+    /// <summary>Tamanho da pizza ("P"|"M"|"G"); null = qualquer tamanho.</summary>
+    public string? Size { get; set; }
+    /// <summary>
+    /// Categoria do item ("salgada"|"doce"|"vegetariana"); null = qualquer.
+    /// Em pizza, casa com a categoria do sabor (meio a meio: qualquer sabor);
+    /// em produto avulso, casa com o Kind ("bebida"|"entrada"|"sobremesa").
+    /// </summary>
+    public string? Category { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

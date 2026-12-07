@@ -32,6 +32,15 @@
 import { ApiError } from './api'
 import { clearTokens, getAccessToken, tryRefresh } from './auth'
 
+/** Uma linha de desconto do preview/create (S5 — US-801/802). */
+export interface DiscountLine {
+  /** "promotion" | "coupon". */
+  kind: string
+  name: string
+  code?: string | null
+  amount: number
+}
+
 export type Fulfillment = 'delivery' | 'pickup'
 
 export type PaymentMethod = 'pix' | 'card' | 'cash_on_delivery' | 'card_on_delivery'
@@ -81,6 +90,15 @@ export interface CheckoutPreview {
   etaLabel: string | null
   blocked: CheckoutBlock[]
   canCheckout: boolean
+  /**
+   * Descontos (S5 — US-801/802): o BFF devolve as linhas aplicadas
+   * (promoção e cupom) e os totais. Sem desconto, os campos podem vir
+   * zerados/ausentes — o front trata ausência como zero.
+   */
+  promotionDiscount?: number | null
+  couponDiscount?: number | null
+  discountTotal?: number | null
+  discounts?: DiscountLine[] | null
 }
 
 export interface OrderPayment {
@@ -146,6 +164,8 @@ export interface CheckoutInput {
   changeFor?: number
   /** Token do cartão (nunca o número/CVV) — só no create, não no preview. */
   cardToken?: string
+  /** Cupom de desconto validado (S5 — US-802). Vai no preview e no create. */
+  couponCode?: string
 }
 
 const DEFAULT_MESSAGES: Record<number, string> = {
@@ -311,6 +331,8 @@ function previewBody(input: CheckoutInput): Record<string, unknown> {
   if (input.paymentMethod === 'cash_on_delivery' && input.changeFor !== undefined) {
     body.changeFor = input.changeFor
   }
+  // Cupom (S5 — US-802): só vai quando aplicado; sem cupom, nada muda.
+  if (input.couponCode) body.couponCode = input.couponCode
   return body
 }
 

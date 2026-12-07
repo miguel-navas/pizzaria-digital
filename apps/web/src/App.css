@@ -747,3 +747,38 @@
     display: none;
   }
 }
+
+/* Sprint S5 — US-701/801/901. */
+.menu-item-price {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+}
+
+.original-price {
+  color: #6b7280;
+}
+
+.promotion-name {
+  font-size: 0.8rem;
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.tracking-timeline {
+  list-style: none;
+  padding-left: 0;
+}
+
+.tracking-timeline li {
+  padding: 0.35rem 0;
+  border-left: 3px solid #d1d5db;
+  padding-left: 0.6rem;
+  margin-bottom: 0.35rem;
+}
+
+.tracking-timeline li.current {
+  border-left-color: #b91c1c;
+  font-weight: 600;
+}

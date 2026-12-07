@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Pizzaria.Bff.Catalog;
 using Pizzaria.Bff.Infrastructure.Data;
+using Pizzaria.Bff.Promotions;
 
 namespace Pizzaria.Bff.Api.Endpoints;
 
@@ -22,8 +23,16 @@ public static class CatalogEndpoints
     public record StoreDto(string Id, string Name, string Address, string Hours, string Status,
         double Latitude, double Longitude, double? DistanceKm);
 
+    /// <summary>
+    /// Item do cardápio. originalPrice é sempre o preço base; promotionalPrice
+    /// é o preço com a melhor promoção automática aplicável (S5, US-801) e
+    /// promotionName o nome dela — null quando não há promoção p/ o item.
+    /// O preço riscado usa o preço base (tamanho M): promoções por Size P/G
+    /// não afetam o menu (afetam o checkout, com o tamanho escolhido).
+    /// </summary>
     public record MenuItemDto(string Id, string Name, string Description, decimal Price,
-        string Category, bool Available, List<string> Ingredients);
+        string Category, bool Available, List<string> Ingredients,
+        decimal OriginalPrice, decimal? PromotionalPrice, string? PromotionName);
 
     public record StampsDto(int Current, int Goal);
 
@@ -36,7 +45,19 @@ public static class CatalogEndpoints
         s.Latitude, s.Longitude, distanceKm);
 
     public static MenuItemDto ToDto(MenuItem m) => new(
-        m.Id, m.Name, m.Description, m.Price, m.Category, m.Available, m.Ingredients);
+        m.Id, m.Name, m.Description, m.Price, m.Category, m.Available, m.Ingredients,
+        OriginalPrice: m.Price, PromotionalPrice: null, PromotionName: null);
+
+    /// <summary>Item do cardápio com o preço riscado da melhor promoção (S5, US-801).</summary>
+    public static MenuItemDto ToDto(MenuItem m, PromotionEvaluation? promo)
+    {
+        if (promo is null) return ToDto(m);
+        var promotionalPrice = Math.Max(0m,
+            decimal.Round(m.Price - promo.Amount, 2, MidpointRounding.AwayFromZero));
+        return new(
+            m.Id, m.Name, m.Description, m.Price, m.Category, m.Available, m.Ingredients,
+            OriginalPrice: m.Price, PromotionalPrice: promotionalPrice, PromotionName: promo.Promotion.Name);
+    }
 
     /// <summary>Distância geodésica em km (fórmula de haversine, raio terrestre 6371 km).</summary>
     public static double HaversineKm(double lat1, double lon1, double lat2, double lon2)
@@ -127,8 +148,10 @@ public static class CatalogEndpoints
         // q casa nome/descrição/ingredientes, case-insensitive, com normalização
         // simples (sem acentos). O filtro de q roda em memória após o filtro
         // traduzível (loja/categoria/disponível) para funcionar igual no
-        // InMemory e no Postgres.
-        api.MapGet("/stores/{id}/menu", async (string id, string? category, string? q, AppDbContext db, CancellationToken ct) =>
+        // InMemory e no Postgres. S5 (US-801): cada item traz o preço riscado
+        // da melhor promoção automática aplicável (originalPrice /
+        // promotionalPrice / promotionName).
+        api.MapGet("/stores/{id}/menu", async (string id, string? category, string? q, AppDbContext db, PromotionEngine engine, CancellationToken ct) =>
         {
             var store = await FindStoreAsync(db, id, ct);
             if (store is null) return Results.NotFound(new { error = "store_not_found" });
@@ -151,7 +174,14 @@ public static class CatalogEndpoints
                     || Normalize(m.Description).Contains(needle, StringComparison.Ordinal)
                     || m.Ingredients.Any(i => Normalize(i).Contains(needle, StringComparison.Ordinal))).ToList();
             }
-            return Results.Ok(items.Select(ToDto).ToList());
+            var now = DateTimeOffset.UtcNow;
+            var dtos = new List<MenuItemDto>();
+            foreach (var item in items)
+            {
+                var promo = await engine.BestForMenuItemAsync(store.Id, item, now, ct);
+                dtos.Add(ToDto(item, promo));
+            }
+            return Results.Ok(dtos);
         });
 
         // US-204 / PIZ-27 — pausar/reativar um item do cardápio ("86").

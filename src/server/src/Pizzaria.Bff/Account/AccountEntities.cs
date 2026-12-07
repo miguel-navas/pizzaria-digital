@@ -14,6 +14,12 @@ public sealed class AppUser
     public required string Name { get; set; }
     public required string Email { get; set; }
     public string? Phone { get; set; }
+    /// <summary>
+    /// CPF do cliente (S5, US-802), só dígitos (11), opcional. Usado pelo
+    /// limite de uso de cupom por CPF: sem CPF, o limite é aplicado por
+    /// UserId. Guardado normalizado (sem pontos/traço) na edição de perfil.
+    /// </summary>
+    public string? Cpf { get; set; }
     /// <summary>Hash PBKDF2 (SHA-512, 210k iterações) — nunca texto claro. Ver <see cref="PasswordHasher"/>.</summary>
     public required string PasswordHash { get; set; }
     /// <summary>Provedor de autenticação: "email" (único implementado). "google" é extensão futura.</summary>

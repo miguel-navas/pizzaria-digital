@@ -5,14 +5,20 @@ using Microsoft.IdentityModel.Tokens;
 using Pizzaria.Bff.Account;
 using Pizzaria.Bff.Admin;
 using Pizzaria.Bff.Api.Endpoints;
+using Pizzaria.Bff.Api.Hubs;
 using Pizzaria.Bff.Auth;
 using Pizzaria.Bff.Carts;
 using Pizzaria.Bff.Checkout;
 using Pizzaria.Bff.Delivery;
 using Pizzaria.Bff.Infrastructure.Data;
+using Pizzaria.Bff.Loyalty;
+using Pizzaria.Bff.Notifications;
 using Pizzaria.Bff.Observability;
 using Pizzaria.Bff.Outbox;
+using Pizzaria.Bff.Promotions;
+using Pizzaria.Bff.Push;
 using Pizzaria.Bff.Stores;
+using Pizzaria.Bff.Tracking;
 using Serilog;
 using Serilog.Formatting.Compact;
 
@@ -52,6 +58,30 @@ builder.Services.AddScoped<CheckoutService>();
 builder.Services.AddScoped<DeliveryZoneService>();
 builder.Services.AddScoped<OrderOperationsService>();
 builder.Services.AddScoped<AdminService>();
+// S5: linha do tempo/notificações (US-701/US-703/US-704), promoções (US-801),
+// cupons (US-802) e fidelidade (US-901/US-902).
+builder.Services.AddScoped<PromotionEngine>();
+builder.Services.AddScoped<CouponService>();
+builder.Services.AddScoped<LoyaltyService>();
+builder.Services.AddScoped<OrderStatusTracker>();
+// Push/e-mail/WhatsApp em dev: NADA é enviado de verdade — só registro + log
+// (US-703/US-704). O envio real depende de VAPID real + push service /
+// provedor de e-mail/WhatsApp (sem credenciais neste repositório).
+builder.Services.AddScoped<IPushSender, DevPushSender>();
+builder.Services.AddScoped<INotificationSender, DevNotificationSender>();
+builder.Services.AddSingleton(sp =>
+{
+    var configured = sp.GetRequiredService<IConfiguration>()["Push:VapidPublicKey"];
+    if (!string.IsNullOrWhiteSpace(configured))
+    {
+        Log.Information("Push: usando VapidPublicKey configurada (Push:VapidPublicKey)");
+        return new VapidKeys(configured);
+    }
+    Log.Information("Push: nenhuma chave VAPID configurada — gerando chaves de DESENVOLVIMENTO em memória (sem envio real de push)");
+    return new VapidKeys(null);
+});
+// SignalR (S5, US-701): hub de acompanhamento do pedido.
+builder.Services.AddSignalR();
 // Parceiro de entrega (S4, US-602 — D5): fake em dev; nenhum parceiro real.
 builder.Services.AddSingleton<IDeliveryPartnerClient, FakeDeliveryPartnerClient>();
 
@@ -71,16 +101,33 @@ builder.Services.AddSingleton<IMercadoPagoClient>(sp =>
     return sp.GetRequiredService<MercadoPagoHttpClient>();
 });
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+    .AddJwtBearer(o =>
     {
-        ValidateIssuer = true,
-        ValidateAudience = true,
-        ValidateLifetime = true,
-        ValidateIssuerSigningKey = true,
-        ValidIssuer = jwt.Issuer,
-        ValidAudience = jwt.Audience,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
-        ClockSkew = TimeSpan.FromSeconds(5),
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer = jwt.Issuer,
+            ValidAudience = jwt.Audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
+            ClockSkew = TimeSpan.FromSeconds(5),
+        };
+        // SignalR (S5, US-701): o navegador não manda Authorization no
+        // WebSocket — o JWT vai na query (?access_token=) quando o path é
+        // /hubs/orders (só ali; o header continua valendo no resto).
+        o.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/orders"))
+                    context.Token = accessToken;
+                return Task.CompletedTask;
+            },
+        };
     });
 builder.Services.AddAuthorization();
 
@@ -108,6 +155,7 @@ app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapHub<OrdersHub>("/hubs/orders");
 app.MapAll();
 app.MapCatalogEndpoints();
 app.MapAccountEndpoints();
@@ -118,6 +166,7 @@ app.MapDeliveryZoneEndpoints();
 app.MapOrderOperationsEndpoints();
 app.MapKdsEndpoints();
 app.MapAdminEndpoints();
+app.MapSprint5Endpoints();
 
 // Garante o schema em dev/teste (InMemory) e tenta no Postgres; sem Postgres no ar,
 // loga aviso e segue (readiness /health/ready reporta o problema).

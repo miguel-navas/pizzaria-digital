@@ -50,6 +50,11 @@ import {
   type CardFormInput,
   type CardValidationErrors,
 } from '../lib/cardTokenize'
+import {
+  couponReasonMessage,
+  discountLineLabel,
+  validateCoupon,
+} from '../lib/s5'
 
 export const POLL_INTERVAL_MS = 5000
 const PREVIEW_DEBOUNCE_MS = 400
@@ -354,6 +359,12 @@ export default function Checkout({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [order, setOrder] = useState<Order | null>(null)
 
+  // S5 — US-802: cupom de desconto (validado no BFF, enviado no preview/create).
+  const [couponInput, setCouponInput] = useState('')
+  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null)
+  const [couponError, setCouponError] = useState<string | null>(null)
+  const [couponBusy, setCouponBusy] = useState(false)
+
   const previewRequestRef = useRef(0)
   const lastPreviewTotalRef = useRef<number | null>(null)
   const acknowledgedTotalRef = useRef<number | null>(null)
@@ -397,6 +408,8 @@ export default function Checkout({
     addressId,
     paymentMethod,
     changeFor: changeForValue,
+    // S5 — US-802: o cupom aplicado vai no preview (e no create).
+    couponCode: appliedCoupon ?? undefined,
   }
 
   const refreshPreview = useCallback(() => {
@@ -437,6 +450,7 @@ export default function Checkout({
     addressId,
     paymentMethod,
     changeForValue,
+    appliedCoupon,
   ])
 
   // Preview a cada mudança relevante (com debounce p/ o campo de troco).
@@ -459,6 +473,38 @@ export default function Checkout({
       setAcknowledgedTotal(preview.total)
     }
     setPriceChanged(false)
+  }
+
+  // S5 — US-802: valida o cupom no BFF; válido, entra no preview (que é
+  // refeito com o couponCode) e no create. Inválido, mostra o motivo.
+  const handleApplyCoupon = async () => {
+    const code = couponInput.trim()
+    if (!code) {
+      setCouponError('Informe o código do cupom.')
+      return
+    }
+    setCouponBusy(true)
+    setCouponError(null)
+    try {
+      const result = await validateCoupon(code)
+      if (result.valid) {
+        setAppliedCoupon(result.code)
+        setCouponInput(result.code)
+      } else {
+        setAppliedCoupon(null)
+        setCouponError(couponReasonMessage(result.reason))
+      }
+    } catch (err) {
+      setCouponError(friendlyCheckoutError(err))
+    } finally {
+      setCouponBusy(false)
+    }
+  }
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null)
+    setCouponInput('')
+    setCouponError(null)
   }
 
   const handleConfirm = async () => {
@@ -499,6 +545,7 @@ export default function Checkout({
         paymentMethod,
         changeFor: changeForValue,
         cardToken,
+        couponCode: appliedCoupon ?? undefined,
       })
       setOrder(created)
       onCartChanged()
@@ -813,6 +860,47 @@ export default function Checkout({
       {step === 3 && (
         <div>
           <h3>Revisão do pedido</h3>
+          {/* S5 — US-802: cupom de desconto. */}
+          <fieldset>
+            <legend>Cupom de desconto</legend>
+            {appliedCoupon ? (
+              <p className="success-message" role="status">
+                Cupom {appliedCoupon} aplicado.
+                {' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={handleRemoveCoupon}
+                >
+                  Remover cupom
+                </button>
+              </p>
+            ) : (
+              <>
+                <label htmlFor="coupon-code">Cupom</label>
+                <input
+                  id="coupon-code"
+                  value={couponInput}
+                  onChange={(event) => setCouponInput(event.target.value)}
+                  placeholder="Ex.: PIZZA10"
+                  autoCapitalize="characters"
+                />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void handleApplyCoupon()}
+                  disabled={couponBusy}
+                >
+                  {couponBusy ? 'Aplicando…' : 'Aplicar'}
+                </button>
+                {couponError && (
+                  <p className="error-message" role="alert">
+                    {couponError}
+                  </p>
+                )}
+              </>
+            )}
+          </fieldset>
           {previewLoading && <p role="status">Atualizando valores…</p>}
           {previewError && (
             <p className="error-message" role="alert">
@@ -839,6 +927,18 @@ export default function Checkout({
                 <p data-testid="preview-delivery-fee">
                   Entrega: {preview.deliveryFee === 0 ? 'Grátis' : formatPrice(preview.deliveryFee)}
                 </p>
+                {/* S5 — US-801/802: linhas de desconto (promoção e cupom). */}
+                {preview.discounts && preview.discounts.length > 0 ? (
+                  preview.discounts.map((discount, index) => (
+                    <p key={`${discount.kind}-${discount.code ?? discount.name}-${index}`} data-testid="preview-discount">
+                      {discountLineLabel(discount)}: −{formatPrice(discount.amount)}
+                    </p>
+                  ))
+                ) : (preview.discountTotal ?? 0) > 0 ? (
+                  <p data-testid="preview-discount">
+                    Descontos: −{formatPrice(preview.discountTotal ?? 0)}
+                  </p>
+                ) : null}
                 <p data-testid="preview-total">
                   <strong>Total: {formatPrice(preview.total)}</strong>
                 </p>

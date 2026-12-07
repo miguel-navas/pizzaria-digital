@@ -105,6 +105,28 @@ public sealed class Order
     public DateTimeOffset? CancelledAt { get; set; }
     /// <summary>Quem cancelou (Guid do usuário ou "demo-admin"). Null se não cancelado.</summary>
     public string? CancelledByUserId { get; set; }
+    /// <summary>
+    /// Desconto da promoção automática aplicada no checkout (S5, US-801).
+    /// 0 quando nenhuma promoção se aplicou. O total do pedido já o reflete.
+    /// </summary>
+    public decimal PromotionDiscount { get; set; }
+    /// <summary>
+    /// Desconto do cupom aplicado no checkout (S5, US-802). Só percent/fixed
+    /// entram aqui: frete grátis zera o DeliveryFee e NÃO soma neste campo
+    /// (o valor da taxa dispensada aparece no snapshot de descontos).
+    /// </summary>
+    public decimal CouponDiscount { get; set; }
+    /// <summary>Código do cupom usado (normalizado, maiúsculas) — null sem cupom.</summary>
+    public string? CouponCode { get; set; }
+    /// <summary>Promoção automática aplicada — null sem promoção.</summary>
+    public Guid? PromotionId { get; set; }
+    /// <summary>
+    /// Snapshot JSON da lista de descontos aplicados (S5, US-801/US-802):
+    /// [{kind:"promotion"|"coupon", name, code?, amount}]. Congela o que foi
+    /// aplicado na criação (nome da promoção, taxa dispensada pelo frete
+    /// grátis), como o snapshot de itens — o DTO do pedido lê daqui.
+    /// </summary>
+    public string? DiscountsJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public ICollection<OrderItem> Items { get; set; } = [];
@@ -189,6 +211,41 @@ public static class RefundStatuses
 {
     public const string Approved = "approved";
     public const string Failed = "failed";
+}
+
+/// <summary>
+/// Evento da linha do tempo do pedido (S5, US-701). Um registro por mudança
+/// de status (criação, webhook confirm, KDS accept/advance, pickup confirm,
+/// cancel, eventos de entrega), gravado NA MESMA transação da mudança (mesmo
+/// SaveChanges) — ver OrderStatusTracker. A ordem do fluxo é a ordem
+/// cronológica (At); empates preservam a ordem de inserção.
+/// </summary>
+public sealed class OrderEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required Guid OrderId { get; set; }
+    /// <summary>Status após a mudança — ver <see cref="OrderStatuses"/>.</summary>
+    public required string Status { get; set; }
+    public DateTimeOffset At { get; set; } = DateTimeOffset.UtcNow;
+    public Order? Order { get; set; }
+}
+
+/// <summary>Rótulos em português da linha do tempo (S5, US-701).</summary>
+public static class OrderStatusLabels
+{
+    public static string LabelFor(string status) => status switch
+    {
+        OrderStatuses.AwaitingPayment => "Pagamento pendente",
+        OrderStatuses.Confirmed => "Pedido confirmado",
+        OrderStatuses.Preparing => "Em preparo",
+        OrderStatuses.Ready => "Pronto",
+        OrderStatuses.OutForDelivery => "Saiu para entrega",
+        OrderStatuses.Delivered => "Entregue",
+        OrderStatuses.PickedUp => "Retirado no balcão",
+        OrderStatuses.Cancelled => "Cancelado",
+        OrderStatuses.Refunded => "Cancelado e estornado",
+        _ => status,
+    };
 }
 
 /// <summary>

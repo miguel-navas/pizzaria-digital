@@ -20,7 +20,17 @@ public static class OrderOperationsEndpoints
     public record CancelRequest(string? Reason);
     public record RefundDto(Guid Id, string Method, decimal Amount, string Status, string? ProviderRefundId);
     public record CancelResponse(CheckoutEndpoints.OrderDto Order, RefundDto? Refund);
-    public record DispatchDto(Guid OrderId, string Partner, string TrackingCode, string Status, DateTimeOffset RequestedAt, DateTimeOffset UpdatedAt);
+    /// <summary>Evento do parceiro (S5, US-702): "collected" | "delivered".</summary>
+    public record DeliveryEventDto(string Event, DateTimeOffset At, string? ProofType, string? ProofDetail);
+    /// <summary>
+    /// Acionamento da entrega (S4, US-602; S5, US-702: inclui os eventos do
+    /// parceiro e a prova de entrega).
+    /// </summary>
+    public record DispatchDto(
+        Guid OrderId, string Partner, string TrackingCode, string Status,
+        DateTimeOffset RequestedAt, DateTimeOffset UpdatedAt,
+        DateTimeOffset? DeliveredAt = null, string? ProofType = null, string? ProofDetail = null,
+        List<DeliveryEventDto>? Events = null);
 
     private static IResult OpError(OrderOperationError e) => e.StatusCode switch
     {
@@ -64,7 +74,12 @@ public static class OrderOperationsEndpoints
             var isOwner = userId is not null && order.UserId == userId.Value;
             var isStoreAdmin = actor.IsAdmin && actor.CanManageStore(order.StoreId);
             if (!isOwner && !isStoreAdmin) return Results.NotFound(new { error = "delivery_not_found" });
-            return Results.Ok(new DispatchDto(dispatch.OrderId, dispatch.Partner, dispatch.TrackingCode, dispatch.Status, dispatch.RequestedAt, dispatch.UpdatedAt));
+            var events = await svc.DeliveryEventsAsync(id, ct);
+            return Results.Ok(new DispatchDto(
+                dispatch.OrderId, dispatch.Partner, dispatch.TrackingCode, dispatch.Status,
+                dispatch.RequestedAt, dispatch.UpdatedAt,
+                dispatch.DeliveredAt, dispatch.ProofType, dispatch.ProofDetail,
+                events.Select(e => new DeliveryEventDto(e.Event, e.At, e.ProofType, e.ProofDetail)).ToList()));
         });
     }
 

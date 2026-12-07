@@ -28,14 +28,19 @@ public static class CheckoutEndpoints
 {
     // --- Requests ---
     public record CheckoutRequestDto(
-        string? Fulfillment, Guid? AddressId, string? PaymentMethod, decimal? ChangeFor, string? CardToken);
+        string? Fulfillment, Guid? AddressId, string? PaymentMethod, decimal? ChangeFor, string? CardToken,
+        string? CouponCode = null);
 
-    // --- Responses (contrato S3 — o front implementa contra isto) ---
+    // --- Responses (contrato S3 — o front implementa contra isto; campos S5 são ADITIVOS) ---
     public record PreviewItemDto(Guid CartItemId, string Description, int Quantity, decimal UnitPrice, decimal Total);
     public record BlockDto(string Code, string Detail);
+    /// <summary>Um desconto aplicado (S5, US-801/US-802): kind "promotion"|"coupon".</summary>
+    public record DiscountDto(string Kind, string Name, string? Code, decimal Amount);
     public record PreviewDto(
         string StoreId, List<PreviewItemDto> Items, decimal Subtotal, decimal DeliveryFee, decimal Total,
-        decimal MinOrder, bool MinOrderMet, int EtaMinutes, string EtaLabel, List<BlockDto> Blocked, bool CanCheckout);
+        decimal MinOrder, bool MinOrderMet, int EtaMinutes, string EtaLabel, List<BlockDto> Blocked, bool CanCheckout,
+        decimal PromotionDiscount = 0m, decimal CouponDiscount = 0m, decimal DiscountTotal = 0m,
+        List<DiscountDto>? Discounts = null);
 
     public record PaymentDto(
         string Method, string Status, string? PaymentId,
@@ -46,7 +51,9 @@ public static class CheckoutEndpoints
         Guid OrderId, string Number, string Status, string StoreId, string Fulfillment,
         decimal Subtotal, decimal DeliveryFee, decimal Total, int EtaMinutes, string EtaLabel,
         string? AddressSnapshot, DateTimeOffset CreatedAt, List<OrderItemDto> Items, PaymentDto Payment,
-        string? PickupCode = null);
+        string? PickupCode = null,
+        decimal PromotionDiscount = 0m, decimal CouponDiscount = 0m, decimal DiscountTotal = 0m,
+        List<DiscountDto>? Discounts = null, string? CouponCode = null, Guid? PromotionId = null);
     public record OrderSummaryDto(
         Guid OrderId, string Number, string Status, string StoreId, string Fulfillment,
         decimal Total, int EtaMinutes, string PaymentMethod, string PaymentStatus, DateTimeOffset CreatedAt);
@@ -55,13 +62,15 @@ public static class CheckoutEndpoints
         Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
     private static CheckoutRequest ToDomain(CheckoutRequestDto r) => new(
-        r.Fulfillment, r.AddressId, r.PaymentMethod, r.ChangeFor, r.CardToken);
+        r.Fulfillment, r.AddressId, r.PaymentMethod, r.ChangeFor, r.CardToken, r.CouponCode);
 
     private static PreviewDto ToPreviewDto(CheckoutPreview p) => new(
         p.StoreId,
         p.Items.Select(i => new PreviewItemDto(i.CartItemId, i.Description, i.Quantity, i.UnitPrice, i.Total)).ToList(),
         p.Subtotal, p.DeliveryFee, p.Total, p.MinOrder, p.MinOrderMet, p.EtaMinutes, p.EtaLabel,
-        p.Blocked.Select(b => new BlockDto(b.Code, b.Detail)).ToList(), p.CanCheckout);
+        p.Blocked.Select(b => new BlockDto(b.Code, b.Detail)).ToList(), p.CanCheckout,
+        p.PromotionDiscount, p.CouponDiscount, p.DiscountTotal,
+        (p.Discounts ?? []).Select(d => new DiscountDto(d.Kind, d.Name, d.Code, d.Amount)).ToList());
 
     private static PaymentDto ToPaymentDto(Payment p) => new(
         p.Method, p.Status, p.MercadoPagoPaymentId,
@@ -71,6 +80,10 @@ public static class CheckoutEndpoints
     /// DTO do pedido. PickupCode (S4, US-603) SÓ vai quando includePickupCode:
     /// detalhe do dono e telas de atendente/KDS. A lista de pedidos nunca traz
     /// o código (qualquer um com o token veria todos os códigos).
+    /// Descontos (S5, US-801/US-802): lidos do snapshot JSON do pedido
+    /// (DiscountsJson); pedidos antigos (sem snapshot) derivam a lista dos
+    /// campos escalares. discountTotal = promotionDiscount + couponDiscount
+    /// (frete grátis NÃO soma aqui — o DeliveryFee já vem zerado).
     /// </summary>
     internal static OrderDto ToOrderDto(Order o, bool includePickupCode = false) => new(
         o.Id, o.Number, o.Status, o.StoreId, o.Fulfillment,
@@ -81,7 +94,32 @@ public static class CheckoutEndpoints
         o.Payment is null
             ? new PaymentDto("", "pending", null, null, null, null, null, null)
             : ToPaymentDto(o.Payment),
-        includePickupCode ? o.PickupCode : null);
+        includePickupCode ? o.PickupCode : null,
+        o.PromotionDiscount, o.CouponDiscount, o.PromotionDiscount + o.CouponDiscount,
+        ReadDiscounts(o), o.CouponCode, o.PromotionId);
+
+    private static List<DiscountDto> ReadDiscounts(Order o)
+    {
+        if (!string.IsNullOrWhiteSpace(o.DiscountsJson))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<DiscountDto>>(o.DiscountsJson,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (parsed is not null) return parsed;
+            }
+            catch (JsonException)
+            {
+                // Snapshot corrompido: cai p/ a derivação dos escalares.
+            }
+        }
+        var discounts = new List<DiscountDto>();
+        if (o.PromotionDiscount > 0)
+            discounts.Add(new DiscountDto("promotion", "Promoção automática", null, o.PromotionDiscount));
+        if (o.CouponCode is not null)
+            discounts.Add(new DiscountDto("coupon", o.CouponCode, o.CouponCode, o.CouponDiscount));
+        return discounts;
+    }
 
     private static IResult CheckoutError(CheckoutService.CheckoutError e) => e.StatusCode switch
     {

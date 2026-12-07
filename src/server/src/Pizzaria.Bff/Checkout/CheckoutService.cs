@@ -6,22 +6,28 @@ using Pizzaria.Bff.Api.Endpoints;
 using Pizzaria.Bff.Carts;
 using Pizzaria.Bff.Delivery;
 using Pizzaria.Bff.Infrastructure.Data;
+using Pizzaria.Bff.Promotions;
+using Pizzaria.Bff.Tracking;
 
 namespace Pizzaria.Bff.Checkout;
 
-/// <summary>Entrada do checkout (preview e create — mesmo body, + cardToken no create).</summary>
+/// <summary>Entrada do checkout (preview e create — mesmo body, + cardToken no create). CouponCode é S5, US-802.</summary>
 public sealed record CheckoutRequest(
     string? Fulfillment,
     Guid? AddressId,
     string? PaymentMethod,
     decimal? ChangeFor,
-    string? CardToken);
+    string? CardToken,
+    string? CouponCode = null);
 
 /// <summary>Um bloqueio do checkout (contrato S3): código estável + detalhe legível.</summary>
 public sealed record CheckoutBlock(string Code, string Detail);
 
 /// <summary>Item do preview: preço SEMPRE recalculado pelo servidor.</summary>
 public sealed record PreviewItem(Guid CartItemId, string Description, int Quantity, decimal UnitPrice, decimal Total);
+
+/// <summary>Um desconto aplicado (S5, US-801/US-802): promoção automática ou cupom.</summary>
+public sealed record AppliedDiscount(string Kind, string Name, string? Code, decimal Amount);
 
 /// <summary>Resultado do preview (200 mesmo com bloqueios; canCheckout=false bloqueia o front).</summary>
 public sealed record CheckoutPreview(
@@ -35,10 +41,15 @@ public sealed record CheckoutPreview(
     int EtaMinutes,
     string EtaLabel,
     List<CheckoutBlock> Blocked,
-    bool CanCheckout);
+    bool CanCheckout,
+    decimal PromotionDiscount = 0m,
+    decimal CouponDiscount = 0m,
+    decimal DiscountTotal = 0m,
+    List<AppliedDiscount>? Discounts = null);
 
 /// <summary>
-/// Serviço de domínio do checkout (S3 — US-402/US-501–US-504; S4 — US-601/US-603).
+/// Serviço de domínio do checkout (S3 — US-402/US-501–US-504; S4 — US-601/US-603;
+/// S5 — US-701/US-704/US-801/US-802).
 /// Regras que vivem aqui (nunca no endpoint):
 /// - TUDO é revalidado no servidor a partir do carrinho ativo: item 86
 ///   bloqueia, preço é recalculado (o do cliente é ignorado — o cliente
@@ -53,9 +64,21 @@ public sealed record CheckoutPreview(
 /// - só o webhook do Mercado Pago (ou o pagamento na entrega/retirada) move
 ///   o pedido para confirmado — nunca aceitar confirmação vinda do front;
 /// - pedido de retirada ganha PickupCode de 4 dígitos na criação (S4, US-603),
-///   único entre os pedidos de retirada ativos.
+///   único entre os pedidos de retirada ativos;
+/// - descontos (S5): promoção automática (US-801, motor PromotionEngine) e
+///   cupom (US-802, CouponService), nesta ordem — cupom percent/fixed incide
+///   sobre (subtotal − desconto da promoção); free_shipping zera o frete.
+///   total = subtotal − discountTotal + deliveryFee (nunca negativo).
+///   Sem promoção/cupom, os totais são idênticos aos atuais (campos novos
+///   são ADITIVOS). O uso do cupom é registrado na criação do pedido, na
+///   mesma transação;
+/// - toda mudança de status registra o evento de timeline + SignalR e, nos
+///   gatilhos, push/notificação (US-701/US-703/US-704) via OrderStatusTracker.
 /// </summary>
-public sealed class CheckoutService(AppDbContext db, CartService carts, IMercadoPagoClient mercadoPago, DeliveryZoneService zones, ILogger<CheckoutService> logger)
+public sealed class CheckoutService(
+    AppDbContext db, CartService carts, IMercadoPagoClient mercadoPago, DeliveryZoneService zones,
+    PromotionEngine promotions, CouponService coupons, OrderStatusTracker tracker,
+    ILogger<CheckoutService> logger)
 {
     public const decimal MinOrder = 25.00m;
     public const int DeliveryEtaMinutes = 50; // rótulo "40–60 min"
@@ -63,6 +86,18 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
 
     /// <summary>Erro de validação do request (400) — distinto de bloqueio de negócio (que vai em Blocked).</summary>
     public sealed record CheckoutError(string Code, int StatusCode, string Detail, List<CheckoutBlock>? Blocked = null);
+
+    /// <summary>Descontos calculados p/ um preview/create (S5, US-801/US-802).</summary>
+    private sealed record DiscountComputation(
+        decimal PromotionDiscount,
+        decimal CouponDiscount,
+        decimal DiscountTotal,
+        List<AppliedDiscount> Discounts,
+        PromotionEvaluation? Promotion,
+        Coupon? Coupon,
+        bool FreeShipping,
+        decimal DeliveryFee,
+        string? CouponReason);
 
     // --- Preview ---
 
@@ -83,21 +118,29 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         if (store is null)
             return (null, new CheckoutError("store_not_found", 404, $"Loja {cart.StoreId} não encontrada."));
 
-        var (items, blocked) = await BuildItemsAsync(cart, ct);
+        var (items, blocked, promoInputs) = await BuildItemsAsync(cart, ct);
         var subtotal = items.Sum(i => i.Total);
 
         var (fee, etaMinutes, etaLabel, zoneBlocked) = await DeliveryForAsync(userId, req, store, ct);
         blocked.AddRange(zoneBlocked);
+
+        // Descontos (S5, US-801/US-802): promoção automática → cupom.
+        var discounts = await ComputeDiscountsAsync(userId, store.Id, promoInputs, subtotal, fee, req.CouponCode, ct);
+        if (discounts.CouponReason is not null)
+            blocked.Add(new CheckoutBlock("coupon_invalid",
+                $"Cupom inválido: {discounts.CouponReason}."));
+        fee = discounts.DeliveryFee;
 
         var minOrderMet = subtotal >= MinOrder;
         if (!minOrderMet)
             blocked.Add(new CheckoutBlock("below_min_order",
                 $"Pedido mínimo de {MinOrder.ToString("C", CultureInfo.GetCultureInfo("pt-BR"))} (subtotal sem frete)."));
 
-        var total = subtotal + fee;
+        var total = Math.Max(0m, subtotal - discounts.DiscountTotal + fee);
         var preview = new CheckoutPreview(
             store.Id, items, subtotal, fee, total, MinOrder, minOrderMet,
-            etaMinutes, etaLabel, blocked, blocked.Count == 0);
+            etaMinutes, etaLabel, blocked, blocked.Count == 0,
+            discounts.PromotionDiscount, discounts.CouponDiscount, discounts.DiscountTotal, discounts.Discounts);
         return (preview, null);
     }
 
@@ -119,7 +162,7 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         if (store is null)
             return (null, new CheckoutError("store_not_found", 404, $"Loja {cart.StoreId} não encontrada."));
 
-        var (items, blocked) = await BuildItemsAsync(cart, ct);
+        var (items, blocked, promoInputs) = await BuildItemsAsync(cart, ct);
         var subtotal = items.Sum(i => i.Total);
         var (fee, etaMinutes, etaLabel, zoneBlocked) = await DeliveryForAsync(userId, req, store, ct);
         blocked.AddRange(zoneBlocked);
@@ -127,17 +170,26 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
             blocked.Add(new CheckoutBlock("below_min_order",
                 $"Pedido mínimo de {MinOrder.ToString("C", CultureInfo.GetCultureInfo("pt-BR"))} (subtotal sem frete)."));
 
+        // Cupom inválido/expirado/limite → bloqueio "coupon_invalid" (400),
+        // antes do bloqueio genérico (o front mostra o motivo do cupom).
+        var discounts = await ComputeDiscountsAsync(userId, store.Id, promoInputs, subtotal, fee, req.CouponCode, ct);
+        if (discounts.CouponReason is not null)
+            return (null, new CheckoutError("coupon_invalid", 400,
+                $"Cupom inválido: {discounts.CouponReason}."));
+        fee = discounts.DeliveryFee;
+
         if (blocked.Count > 0)
             return (null, new CheckoutError("checkout_blocked", 400, "O checkout está bloqueado.", blocked));
+
+        var total = Math.Max(0m, subtotal - discounts.DiscountTotal + fee);
 
         // Validações específicas do método (depois dos bloqueios de negócio).
         if (req.PaymentMethod == PaymentMethods.Card && string.IsNullOrWhiteSpace(req.CardToken))
             return (null, new CheckoutError("missing_card_token", 400, "cardToken é obrigatório para pagamento com cartão online."));
-        if (req.PaymentMethod == PaymentMethods.CashOnDelivery && req.ChangeFor is not null && req.ChangeFor.Value < subtotal + fee)
+        if (req.PaymentMethod == PaymentMethods.CashOnDelivery && req.ChangeFor is not null && req.ChangeFor.Value < total)
             return (null, new CheckoutError("invalid_change_for", 400, "O valor de troco deve ser maior ou igual ao total do pedido."));
 
         var fulfillment = req.Fulfillment!.ToLowerInvariant();
-        var total = subtotal + fee;
         var address = fulfillment == "delivery" ? await ResolveAddressAsync(userId, req.AddressId, ct) : null;
 
         var order = new Order
@@ -156,6 +208,12 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
             AddressSnapshot = address is null ? null : FormatAddress(address),
             // Código de retirada (S4, US-603): só p/ pickup, gerado pelo servidor.
             PickupCode = fulfillment == "pickup" ? await NewPickupCodeAsync(ct) : null,
+            // Descontos aplicados (S5, US-801/US-802).
+            PromotionDiscount = discounts.PromotionDiscount,
+            CouponDiscount = discounts.CouponDiscount,
+            CouponCode = discounts.Coupon?.Code,
+            PromotionId = discounts.Promotion?.Promotion.Id,
+            DiscountsJson = JsonSerializer.Serialize(discounts.Discounts),
         };
         foreach (var item in items)
         {
@@ -234,10 +292,17 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
                 total,
             }),
         });
+        // Uso do cupom registrado na criação, na mesma transação (US-802).
+        if (discounts.Coupon is not null)
+            await coupons.RecordUseAsync(discounts.Coupon, order, ct);
+        // Linha do tempo + (se confirmado na criação) notificação
+        // order_confirmed (US-701/US-703/US-704) — mesma transação.
+        await tracker.TrackAsync(order, order.Status == OrderStatuses.Confirmed ? "order_confirmed" : null, ct);
         // Carrinho consumido na criação do pedido (o pedido guarda snapshot).
         db.CartItems.RemoveRange(cart.Items);
         db.Carts.Remove(cart);
         await db.SaveChangesAsync(ct);
+        await tracker.BroadcastAsync(ct);
 
         logger.LogInformation("Pedido {OrderNumber} criado ({OrderId}) — {Method} {Status}",
             order.Number, order.Id, payment.Method, order.Status);
@@ -301,6 +366,7 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
 
         var order = payment.Order;
         string result;
+        var confirmedNow = false;
         if (provider.Status == "approved")
         {
             payment.Status = PaymentStatuses.Approved;
@@ -321,6 +387,7 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
                     }),
                 });
                 result = "confirmed";
+                confirmedNow = true;
                 logger.LogInformation("Pedido {OrderNumber} confirmado via webhook MP ({PaymentId})", order.Number, paymentId);
             }
             else
@@ -348,7 +415,13 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
 
         db.ProcessedWebhooks.Add(new ProcessedWebhook
         { MercadoPagoPaymentId = paymentId, OrderId = order.Id, Result = result });
+        // Linha do tempo + notificação order_confirmed (US-701/US-703/US-704),
+        // na mesma transação da confirmação.
+        if (confirmedNow)
+            await tracker.TrackAsync(order, "order_confirmed", ct);
         await db.SaveChangesAsync(ct);
+        if (confirmedNow)
+            await tracker.BroadcastAsync(ct);
         return (result, 200);
     }
 
@@ -377,15 +450,68 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
         storeId ?? "", [], 0m, 0m, 0m, MinOrder, false, 0, "", blocked, false);
 
     /// <summary>
+    /// Calcula os descontos do checkout (S5, US-801/US-802), sempre nesta
+    /// ordem: promoção automática → cupom. O cupom percent/fixed incide
+    /// sobre (subtotal − desconto da promoção); free_shipping zera o frete
+    /// (o valor dispensado vai p/ o snapshot de descontos, NÃO p/
+    /// discountTotal). Sem promoção/cupom, tudo é 0 e o frete não muda.
+    /// </summary>
+    private async Task<DiscountComputation> ComputeDiscountsAsync(
+        Guid userId, string storeId, List<PromotionCartItem> promoInputs,
+        decimal subtotal, decimal deliveryFee, string? couponCode, CancellationToken ct)
+    {
+        var promoEval = await promotions.BestForCartAsync(storeId, promoInputs, DateTimeOffset.UtcNow, ct);
+        var promotionDiscount = promoEval?.Amount ?? 0m;
+
+        Coupon? coupon = null;
+        decimal couponDiscount = 0m;
+        var freeShipping = false;
+        decimal waivedFee = 0m;
+        string? couponReason = null;
+        var fee = deliveryFee;
+        if (!string.IsNullOrWhiteSpace(couponCode))
+        {
+            var validation = await coupons.ValidateAsync(couponCode, userId, ct);
+            if (validation.Coupon is null)
+            {
+                couponReason = validation.Reason;
+            }
+            else
+            {
+                coupon = validation.Coupon;
+                (couponDiscount, freeShipping) = CouponService.Compute(coupon, subtotal - promotionDiscount, fee);
+                if (freeShipping)
+                {
+                    waivedFee = fee;
+                    fee = 0m;
+                }
+            }
+        }
+
+        var discounts = new List<AppliedDiscount>();
+        if (promoEval is not null && promotionDiscount > 0)
+            discounts.Add(new AppliedDiscount("promotion", promoEval.Promotion.Name, null, promotionDiscount));
+        if (coupon is not null)
+            discounts.Add(new AppliedDiscount("coupon", coupon.Code, coupon.Code,
+                freeShipping ? waivedFee : couponDiscount));
+
+        return new DiscountComputation(
+            promotionDiscount, couponDiscount, promotionDiscount + couponDiscount,
+            discounts, promoEval, coupon, freeShipping, fee, couponReason);
+    }
+
+    /// <summary>
     /// Revalida cada item do carrinho a partir do catálogo atual: item 86 →
     /// "item_unavailable"; preço fresco ≠ snapshot → "price_changed" (com o
-    /// novo total no detalhe). O preço usado é sempre o fresco.
+    /// novo total no detalhe). O preço usado é sempre o fresco. Devolve
+    /// também os insumos do motor de promoções (tamanho/categoria por item).
     /// </summary>
-    private async Task<(List<PreviewItem> Items, List<CheckoutBlock> Blocked)> BuildItemsAsync(
+    private async Task<(List<PreviewItem> Items, List<CheckoutBlock> Blocked, List<PromotionCartItem> PromoInputs)> BuildItemsAsync(
         Carts.Cart cart, CancellationToken ct)
     {
         var items = new List<PreviewItem>();
         var blocked = new List<CheckoutBlock>();
+        var promoInputs = new List<PromotionCartItem>();
         foreach (var item in cart.Items.OrderBy(i => i.CreatedAt))
         {
             var fresh = await carts.TryComputeFreshUnitPriceAsync(cart.StoreId, item, ct);
@@ -402,8 +528,36 @@ public sealed class CheckoutService(AppDbContext db, CartService carts, IMercado
                     $"O preço de '{description}' mudou de {item.UnitPrice.ToString("C", CultureInfo.GetCultureInfo("pt-BR"))} para {fresh.Value.ToString("C", CultureInfo.GetCultureInfo("pt-BR"))} (novo total do item: {(fresh.Value * item.Quantity).ToString("C", CultureInfo.GetCultureInfo("pt-BR"))})."));
             }
             items.Add(new PreviewItem(item.Id, description, item.Quantity, fresh.Value, fresh.Value * item.Quantity));
+            promoInputs.Add(await ToPromoInputAsync(cart.StoreId, item, fresh.Value, ct));
         }
-        return (items, blocked);
+        return (items, blocked, promoInputs);
+    }
+
+    /// <summary>
+    /// Insumo do motor de promoções p/ um item do carrinho: tamanho e
+    /// categorias resolvidos do catálogo atual (pizza: categoria de cada
+    /// sabor; produto: [Kind do produto]).
+    /// </summary>
+    private async Task<PromotionCartItem> ToPromoInputAsync(
+        string storeId, CartItem item, decimal unitPrice, CancellationToken ct)
+    {
+        if (item.Kind == "pizza")
+        {
+            var categories = await db.MenuItems.AsNoTracking()
+                .Where(m => m.StoreId == storeId && item.FlavorIds.Contains(m.Id))
+                .Select(m => m.Category)
+                .ToListAsync(ct);
+            return new PromotionCartItem("pizza", item.Size, categories, unitPrice, item.Quantity);
+        }
+        if (item.Kind == "product" && item.ProductId is not null)
+        {
+            var kind = await db.Products.AsNoTracking()
+                .Where(p => p.StoreId == storeId && p.Id == item.ProductId)
+                .Select(p => p.Kind)
+                .FirstOrDefaultAsync(ct);
+            return new PromotionCartItem("product", null, kind is null ? [] : [kind], unitPrice, item.Quantity);
+        }
+        return new PromotionCartItem(item.Kind, item.Size, [], unitPrice, item.Quantity);
     }
 
     /// <summary>

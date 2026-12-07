@@ -29,6 +29,14 @@ export interface MenuItem {
   ingredients?: string[]
   /** Item pausado ("86") não vem na resposta do BFF; false aqui é defesa extra. */
   available?: boolean
+  /**
+   * Promoção ativa (S5 — US-801): preço original, preço promocional
+   * (null sem promoção) e o nome da promoção. `price` continua sendo o
+   * preço vigente — quando há promoção, é o promocional.
+   */
+  originalPrice?: number | null
+  promotionalPrice?: number | null
+  promotionName?: string | null
 }
 
 export const STORES: Store[] = [

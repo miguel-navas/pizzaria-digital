@@ -131,6 +131,26 @@ export interface OrderDelivery {
   status: string
   requestedAt?: string
   updatedAt?: string
+  /**
+   * Eventos do parceiro (S5 — US-702; formato REAL do BFF, DispatchDto):
+   * "collected" | "delivered", com a prova (tipo + detalhe) quando
+   * houver. O contrato inicial da tarefa previa {status, label, detail}
+   * — o BFF real diverge (ver S5-STATUS.md).
+   */
+  events?: Array<{
+    event: string
+    at: string
+    proofType?: string | null
+    proofDetail?: string | null
+  }>
+  /**
+   * Prova de entrega (S5 — US-702): campos PLANOS no dispatch (não
+   * aninhados): tipo (ex.: "foto", "assinatura"), detalhe e a hora da
+   * entrega. Só existem depois da entrega.
+   */
+  deliveredAt?: string | null
+  proofType?: string | null
+  proofDetail?: string | null
 }
 
 export interface RefundInfo {

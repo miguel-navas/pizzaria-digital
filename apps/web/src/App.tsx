@@ -21,6 +21,7 @@ import DeliveryZones from './components/DeliveryZones'
 import KitchenView from './components/KitchenView'
 import PickupConfirmView from './components/PickupConfirmView'
 import AdminView from './components/AdminView'
+import LoyaltyView, { LoyaltySummary } from './components/LoyaltyView'
 import { getMenu } from './lib/menuCache'
 import {
   clearCart,
@@ -39,7 +40,7 @@ import './App.css'
 
 type AccountView = 'home' | 'login' | 'register' | 'forgot' | 'profile' | 'addresses'
 
-type ShopView = 'menu' | 'builder' | 'cart' | 'checkout' | 'orders' | 'kitchen' | 'pickup' | 'admin'
+type ShopView = 'menu' | 'builder' | 'cart' | 'checkout' | 'orders' | 'kitchen' | 'pickup' | 'admin' | 'loyalty'
 
 type CategoryFilter = 'todas' | MenuCategory
 
@@ -547,6 +548,17 @@ function App() {
               Meus pedidos
             </button>
           )}
+          {/* S5 — US-901/902: fidelidade (selos e extrato). */}
+          {user && (
+            <button
+              type="button"
+              aria-pressed={shopView === 'loyalty'}
+              className={shopView === 'loyalty' ? 'filter-button active' : 'filter-button'}
+              onClick={() => setShopView('loyalty')}
+            >
+              Fidelidade
+            </button>
+          )}
         </nav>
 
         {/* S4 — Operação da loja (KDS, retirada e admin): telas da equipe. */}
@@ -630,6 +642,8 @@ function App() {
 
         {shopView === 'orders' && user && <OrdersView />}
 
+        {shopView === 'loyalty' && user && <LoyaltyView />}
+
         {shopView === 'kitchen' && user && (
           <KitchenView stores={stores} initialStoreId={storeId} />
         )}
@@ -653,6 +667,8 @@ function App() {
                 <p data-testid="stamps-progress">
                   Selos de fidelidade: {home.stamps.current}/{home.stamps.goal}
                 </p>
+                {/* S5 — US-901: resumo compacto de selos da conta (quando logado). */}
+                {user && <LoyaltySummary onOpenLoyalty={() => setShopView('loyalty')} />}
                 <progress
                   value={home.stamps.current}
                   max={home.stamps.goal}
@@ -722,16 +738,38 @@ function App() {
             <p role="status">Nenhum item encontrado para essa busca.</p>
           ) : (
             <ul className="menu-list">
-              {visibleMenu.map((item) => (
-                <li key={item.id} className="menu-item">
-                  <div>
-                    <h3>{item.name}</h3>
-                    <p>{item.description}</p>
-                    <span className="category">{CATEGORY_LABELS[item.category]}</span>
-                  </div>
-                  <strong className="price">{formatPrice(item.price)}</strong>
-                </li>
-              ))}
+              {visibleMenu.map((item) => {
+                // S5 — US-801: preço riscado quando há promoção ativa.
+                const hasPromo =
+                  item.promotionalPrice !== null && item.promotionalPrice !== undefined
+                const showOriginal =
+                  hasPromo &&
+                  item.originalPrice !== null &&
+                  item.originalPrice !== undefined &&
+                  item.originalPrice > item.promotionalPrice
+                return (
+                  <li key={item.id} className="menu-item">
+                    <div>
+                      <h3>{item.name}</h3>
+                      <p>{item.description}</p>
+                      <span className="category">{CATEGORY_LABELS[item.category]}</span>
+                    </div>
+                    <div className="menu-item-price">
+                      {showOriginal && (
+                        <s className="original-price">
+                          {formatPrice(item.originalPrice as number)}
+                        </s>
+                      )}{' '}
+                      <strong className="price">
+                        {formatPrice(hasPromo ? (item.promotionalPrice as number) : item.price)}
+                      </strong>
+                      {hasPromo && item.promotionName && (
+                        <span className="promotion-name">{item.promotionName}</span>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </section>
@@ -740,7 +778,7 @@ function App() {
       )}
 
       <footer className="footer">
-        <p>Pizzaria Digital — Sprint S4 · Operação da loja</p>
+        <p>Pizzaria Digital — Sprint S5 · Rastreio, push e fidelidade</p>
       </footer>
     </div>
   )

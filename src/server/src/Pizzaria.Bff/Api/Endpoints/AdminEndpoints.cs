@@ -30,15 +30,17 @@ public static class AdminEndpoints
     public record ProductDto(string Id, string Name, string Description, decimal Price, string Kind, bool Available);
     public record PromotionRequest(
         string? Name, string? Description, string? DiscountType, decimal? DiscountValue,
-        DateTimeOffset? ValidFrom, DateTimeOffset? ValidTo, bool? Active);
+        DateTimeOffset? ValidFrom, DateTimeOffset? ValidTo, bool? Active,
+        string? Weekdays = null, string? Size = null, string? Category = null);
     public record PromotionDto(
         Guid Id, string StoreId, string Name, string? Description, string DiscountType,
-        decimal DiscountValue, DateTimeOffset ValidFrom, DateTimeOffset ValidTo, bool Active);
+        decimal DiscountValue, DateTimeOffset ValidFrom, DateTimeOffset ValidTo, bool Active,
+        string? Weekdays = null, string? Size = null, string? Category = null);
     public record SetRoleRequest(string? Role, string? StoreId);
 
     private static PromotionDto ToDto(Promotion p) => new(
         p.Id, p.StoreId, p.Name, p.Description, p.DiscountType, p.DiscountValue,
-        p.ValidFrom, p.ValidTo, p.Active);
+        p.ValidFrom, p.ValidTo, p.Active, p.Weekdays, p.Size, p.Category);
 
     private static ProductDto ToDto(Product p) => new(p.Id, p.Name, p.Description, p.Price, p.Kind, p.Available);
 
@@ -163,7 +165,7 @@ public static class AdminEndpoints
             if (error is not null) return error;
             if (req.Name is null || req.DiscountType is null || req.DiscountValue is null || req.ValidFrom is null || req.ValidTo is null)
                 return Results.BadRequest(new { error = "invalid_request", detail = "name, discountType, discountValue, validFrom e validTo são obrigatórios." });
-            var (promo, adminError) = await svc.CreatePromotionAsync(id, req.Name, req.Description, req.DiscountType, req.DiscountValue.Value, req.ValidFrom.Value, req.ValidTo.Value, req.Active ?? true, ct);
+            var (promo, adminError) = await svc.CreatePromotionAsync(id, req.Name, req.Description, req.DiscountType, req.DiscountValue.Value, req.ValidFrom.Value, req.ValidTo.Value, req.Active ?? true, req.Weekdays, req.Size, req.Category, ct);
             return adminError is not null
                 ? AdminAuth.AdminError(adminError)
                 : Results.Created($"/api/admin/stores/{id}/promotions/{promo!.Id}", ToDto(promo));
@@ -173,7 +175,7 @@ public static class AdminEndpoints
         {
             var (_, error) = await AdminAuth.RequireStoreAdminAsync(user, db, id, ct);
             if (error is not null) return error;
-            var (promo, adminError) = await svc.UpdatePromotionAsync(id, promotionId, req.Name, req.Description, req.DiscountType, req.DiscountValue, req.ValidFrom, req.ValidTo, req.Active, ct);
+            var (promo, adminError) = await svc.UpdatePromotionAsync(id, promotionId, req.Name, req.Description, req.DiscountType, req.DiscountValue, req.ValidFrom, req.ValidTo, req.Active, req.Weekdays, req.Size, req.Category, ct);
             return adminError is not null ? AdminAuth.AdminError(adminError) : Results.Ok(ToDto(promo!));
         });
 

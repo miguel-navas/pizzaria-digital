@@ -16,7 +16,7 @@ namespace Pizzaria.Bff.Api.Endpoints;
 public static class AccountEndpoints
 {
     public record RegisterRequest(string Name, string Email, string? Phone, string Password);
-    public record UpdateProfileRequest(string? Name, string? Phone);
+    public record UpdateProfileRequest(string? Name, string? Phone, string? Cpf = null);
     public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
     public record ResetRequest(string Email);
     public record ResetConfirmRequest(string Email, string Token, string NewPassword);
@@ -27,13 +27,13 @@ public static class AccountEndpoints
         string? Label, string? Street, string? Number, string? Complement, string? Neighborhood,
         string? City, string? State, string? ZipCode, double? Latitude, double? Longitude, bool? IsDefault);
 
-    public record UserDto(Guid Id, string Name, string Email, string? Phone, DateTimeOffset CreatedAt, string Role, string? StoreId);
+    public record UserDto(Guid Id, string Name, string Email, string? Phone, DateTimeOffset CreatedAt, string Role, string? StoreId, string? Cpf = null);
     public record AddressDto(
         Guid Id, string? Label, string Street, string? Number, string? Complement, string? Neighborhood,
         string City, string? State, string ZipCode, double? Latitude, double? Longitude,
         bool IsDefault, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
-    public static UserDto ToDto(AppUser u) => new(u.Id, u.Name, u.Email, u.Phone, u.CreatedAt, u.Role, u.StoreId);
+    public static UserDto ToDto(AppUser u) => new(u.Id, u.Name, u.Email, u.Phone, u.CreatedAt, u.Role, u.StoreId, u.Cpf);
 
     public static AddressDto ToDto(Address a) => new(
         a.Id, a.Label, a.Street, a.Number, a.Complement, a.Neighborhood, a.City, a.State,
@@ -52,6 +52,17 @@ public static class AccountEndpoints
     private static string[]? ValidatePhone(string? phone) =>
         phone is not null && PasswordHasher.NormalizePhone(phone).Length < 10
             ? ["phone deve ter ao menos 10 dígitos"] : null;
+
+    /// <summary>CPF (S5, US-802): opcional; no máximo 14 caracteres no raw (cabe "123.456.789-09"); senão deve ter 11 dígitos.</summary>
+    private static string[]? ValidateCpf(string? cpf)
+    {
+        if (cpf is null) return null;
+        var trimmed = cpf.Trim();
+        if (trimmed.Length > 14) return ["cpf deve ter no máximo 14 caracteres"];
+        if (trimmed.Length == 0) return null; // vazio limpa o CPF
+        var digits = new string(trimmed.Where(char.IsDigit).ToArray());
+        return digits.Length != 11 ? ["cpf deve ter 11 dígitos"] : null;
+    }
 
     private static string[]? ValidatePassword(string? password) =>
         password is not null && password.Length < 8 ? ["password deve ter ao menos 8 caracteres"] : null;
@@ -100,10 +111,11 @@ public static class AccountEndpoints
             var errors = new List<string>();
             if (ValidateName(req.Name) is { } n) errors.AddRange(n);
             if (ValidatePhone(req.Phone) is { } ph) errors.AddRange(ph);
+            if (ValidateCpf(req.Cpf) is { } c) errors.AddRange(c);
             if (errors.Count > 0) return ValidationError([.. errors]);
             var id = CurrentUserId(user);
             if (id is null) return Results.NotFound(new { error = "user_not_found" });
-            var updated = await svc.UpdateProfileAsync(id.Value, req.Name, req.Phone, ct);
+            var updated = await svc.UpdateProfileAsync(id.Value, req.Name, req.Phone, req.Cpf, ct);
             return updated is null
                 ? Results.NotFound(new { error = "user_not_found" })
                 : Results.Ok(ToDto(updated));
