@@ -6,20 +6,20 @@
     {
       "purpose": "any",
       "sizes": "192x192",
-      "src": "/icons/icon-192.svg",
-      "type": "image/svg+xml"
+      "src": "/icons/icon-192.png",
+      "type": "image/png"
     },
     {
       "purpose": "any",
       "sizes": "512x512",
-      "src": "/icons/icon-512.svg",
-      "type": "image/svg+xml"
+      "src": "/icons/icon-512.png",
+      "type": "image/png"
     },
     {
       "purpose": "maskable",
       "sizes": "512x512",
-      "src": "/icons/icon-512-maskable.svg",
-      "type": "image/svg+xml"
+      "src": "/icons/icon-512-maskable.png",
+      "type": "image/png"
     }
   ],
   "lang": "pt-BR",
