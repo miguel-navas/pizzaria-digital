@@ -57,6 +57,11 @@ services:
       # Vem do .env local (nunca commitado): MERCADOPAGO_ACCESS_TOKEN.
       # Sem ele o BFF usa o cliente fake (dev) e nenhum pagamento real é criado.
       MercadoPago__AccessToken: ${MERCADOPAGO_ACCESS_TOKEN:-}
+      # Segredo do webhook (US-503): chave secreta gerada no painel do
+      # Mercado Pago ao cadastrar a URL do webhook. Sem ele, o BFF recusa
+      # TODAS as notificações (401) — o webhook sem verificação não é
+      # fonte de verdade. Vem do .env local: MERCADOPAGO_WEBHOOK_SECRET.
+      MercadoPago__WebhookSecret: ${MERCADOPAGO_WEBHOOK_SECRET:-}
     ports:
       - "${BFF_PORT:-5000}:5000"
     depends_on:
