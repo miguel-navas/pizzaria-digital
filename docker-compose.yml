@@ -53,6 +53,10 @@ services:
       Jwt__Key: ${JWT_KEY:-dev-only-insecure-key-change-me-in-hml-prod}
       Jwt__Issuer: ${JWT_ISSUER:-pizzaria-digital}
       Jwt__Audience: ${JWT_AUDIENCE:-pizzaria-digital}
+      # Mercado Pago (D4): token de acesso da aplicação "Pizzaria Digital".
+      # Vem do .env local (nunca commitado): MERCADOPAGO_ACCESS_TOKEN.
+      # Sem ele o BFF usa o cliente fake (dev) e nenhum pagamento real é criado.
+      MercadoPago__AccessToken: ${MERCADOPAGO_ACCESS_TOKEN:-}
     ports:
       - "${BFF_PORT:-5000}:5000"
     depends_on:
