@@ -844,9 +844,12 @@ public sealed class CheckoutService(
         for (var i = 0; i < 20; i++)
         {
             var code = Random.Shared.Next(1000, 10000).ToString("D4", CultureInfo.InvariantCulture);
+            // IsTerminal() não pode ir dentro da consulta: o EF Core não traduz
+            // o método para SQL (Postgres) e a criação de pedido de retirada
+            // quebrava com 500. Contains sobre o array estático vira IN no SQL.
             var clash = await db.Orders.AnyAsync(o => o.PickupCode == code
                 && o.Fulfillment == "pickup"
-                && !OrderStatuses.IsTerminal(o.Status), ct);
+                && !OrderStatuses.Terminal.Contains(o.Status), ct);
             if (!clash) return code;
         }
         return (1000 + (Guid.NewGuid().GetHashCode() & 0x7FFFFFFF) % 9000)
