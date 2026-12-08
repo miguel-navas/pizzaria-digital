@@ -330,12 +330,17 @@ public sealed class CheckoutService(
         // Pagamento online: cria no Mercado Pago ANTES de persistir (se o
         // provedor recusar, nada é gravado — o carrinho fica intacto).
         // Resgate com total 0 NÃO chama o provedor (nada a cobrar).
+        // Pagador (S3 — a API real exige `payer`, sem ele o Pix é recusado
+        // com `payer_cannot_be_nil`): e-mail do cadastro + CPF, se informado.
+        var appUser = await db.AppUsers.AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var payer = new MercadoPagoPayer(appUser?.Email ?? string.Empty, appUser?.Cpf);
         if (req.PaymentMethod == PaymentMethods.Pix && !redeemFree)
         {
             MercadoPagoPaymentResult mp;
             try
             {
-                mp = await mercadoPago.CreatePixPaymentAsync(total, $"Pedido {order.Number}", order.Number, ct);
+                mp = await mercadoPago.CreatePixPaymentAsync(total, $"Pedido {order.Number}", order.Number, payer, ct);
             }
             catch (MercadoPagoException ex)
             {
@@ -353,7 +358,7 @@ public sealed class CheckoutService(
             MercadoPagoPaymentResult mp;
             try
             {
-                mp = await mercadoPago.CreateCardPaymentAsync(req.CardToken!, total, $"Pedido {order.Number}", order.Number, ct);
+                mp = await mercadoPago.CreateCardPaymentAsync(req.CardToken!, total, $"Pedido {order.Number}", order.Number, payer, ct);
             }
             catch (MercadoPagoException ex)
             {

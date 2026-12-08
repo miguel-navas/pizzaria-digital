@@ -35,6 +35,13 @@ public sealed record MercadoPagoPaymentStatus(string PaymentId, string Status);
 public sealed record MercadoPagoRefundResult(string RefundId, string Status);
 
 /// <summary>
+/// Pagador enviado ao Mercado Pago (S3 — exigido pela API real: sem `payer`
+/// a criação do Pix é recusada com `payer_cannot_be_nil`). E-mail sempre
+/// presente (cadastro); CPF só quando o cliente informou (11 dígitos).
+/// </summary>
+public sealed record MercadoPagoPayer(string Email, string? Cpf);
+
+/// <summary>
 /// Cliente do Mercado Pago (S3, US-501/US-502; S4, US-505 estorno). O BFF nunca toca em dados
 /// de cartão: o front tokeniza via MercadoPago.js e só envia o token.
 /// Status do provedor: "approved" | "pending" | "rejected" | "cancelled" | "in_process".
@@ -42,9 +49,9 @@ public sealed record MercadoPagoRefundResult(string RefundId, string Status);
 public interface IMercadoPagoClient
 {
     Task<MercadoPagoPaymentResult> CreatePixPaymentAsync(
-        decimal amount, string description, string externalReference, CancellationToken ct);
+        decimal amount, string description, string externalReference, MercadoPagoPayer payer, CancellationToken ct);
     Task<MercadoPagoPaymentResult> CreateCardPaymentAsync(
-        string cardToken, decimal amount, string description, string externalReference, CancellationToken ct);
+        string cardToken, decimal amount, string description, string externalReference, MercadoPagoPayer payer, CancellationToken ct);
     Task<MercadoPagoPaymentStatus?> GetPaymentAsync(string paymentId, CancellationToken ct);
     /// <summary>Estorna integralmente um pagamento aprovado (S4, US-505). Status: "approved" | "rejected".</summary>
     Task<MercadoPagoRefundResult> RefundPaymentAsync(string paymentId, decimal amount, CancellationToken ct);
@@ -61,7 +68,7 @@ public interface IMercadoPagoClient
 public sealed class FakeMercadoPagoClient : IMercadoPagoClient
 {
     public Task<MercadoPagoPaymentResult> CreatePixPaymentAsync(
-        decimal amount, string description, string externalReference, CancellationToken ct)
+        decimal amount, string description, string externalReference, MercadoPagoPayer payer, CancellationToken ct)
     {
         var id = "fake-" + Guid.NewGuid().ToString("N");
         return Task.FromResult(new MercadoPagoPaymentResult(
@@ -74,7 +81,7 @@ public sealed class FakeMercadoPagoClient : IMercadoPagoClient
     }
 
     public Task<MercadoPagoPaymentResult> CreateCardPaymentAsync(
-        string cardToken, decimal amount, string description, string externalReference, CancellationToken ct)
+        string cardToken, decimal amount, string description, string externalReference, MercadoPagoPayer payer, CancellationToken ct)
     {
         var id = "fake-" + Guid.NewGuid().ToString("N");
         if (string.Equals(cardToken, "tok_rejected", StringComparison.Ordinal))
@@ -109,7 +116,7 @@ public sealed class MercadoPagoHttpClient(HttpClient http, IOptions<MercadoPagoO
     private const string BaseUrl = "https://api.mercadopago.com";
 
     public async Task<MercadoPagoPaymentResult> CreatePixPaymentAsync(
-        decimal amount, string description, string externalReference, CancellationToken ct)
+        decimal amount, string description, string externalReference, MercadoPagoPayer payer, CancellationToken ct)
     {
         var body = new Dictionary<string, object?>
         {
@@ -117,6 +124,7 @@ public sealed class MercadoPagoHttpClient(HttpClient http, IOptions<MercadoPagoO
             ["description"] = description,
             ["payment_method_id"] = "pix",
             ["external_reference"] = externalReference,
+            ["payer"] = PayerBody(payer),
         };
         var json = await PostPaymentAsync(body, ct);
         var id = json.GetProperty("id").GetRawText().Trim('"');
@@ -135,7 +143,7 @@ public sealed class MercadoPagoHttpClient(HttpClient http, IOptions<MercadoPagoO
     }
 
     public async Task<MercadoPagoPaymentResult> CreateCardPaymentAsync(
-        string cardToken, decimal amount, string description, string externalReference, CancellationToken ct)
+        string cardToken, decimal amount, string description, string externalReference, MercadoPagoPayer payer, CancellationToken ct)
     {
         var body = new Dictionary<string, object?>
         {
@@ -144,6 +152,7 @@ public sealed class MercadoPagoHttpClient(HttpClient http, IOptions<MercadoPagoO
             ["token"] = cardToken,
             ["installments"] = 1,
             ["external_reference"] = externalReference,
+            ["payer"] = PayerBody(payer),
         };
         var json = await PostPaymentAsync(body, ct);
         var id = json.GetProperty("id").GetRawText().Trim('"');
@@ -188,6 +197,17 @@ public sealed class MercadoPagoHttpClient(HttpClient http, IOptions<MercadoPagoO
         var id = json.TryGetProperty("id", out var idProp) ? idProp.GetRawText().Trim('"') : paymentId;
         var status = json.TryGetProperty("status", out var st) ? st.GetString()! : "approved";
         return new MercadoPagoRefundResult(id, status);
+    }
+
+    /// <summary>Monta o `payer` da API: e-mail sempre; identificação CPF só
+    /// quando o cliente informou um CPF válido (11 dígitos).</summary>
+    private static Dictionary<string, object?> PayerBody(MercadoPagoPayer payer)
+    {
+        var body = new Dictionary<string, object?> { ["email"] = payer.Email };
+        var cpf = payer.Cpf is null ? null : new string(payer.Cpf.Where(char.IsDigit).ToArray());
+        if (cpf?.Length == 11)
+            body["identification"] = new Dictionary<string, object?> { ["type"] = "CPF", ["number"] = cpf };
+        return body;
     }
 
     private async Task<JsonElement> PostPaymentAsync(Dictionary<string, object?> body, CancellationToken ct)
