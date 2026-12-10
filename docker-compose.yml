@@ -72,6 +72,14 @@ services:
     build:
       context: ./apps/web
       dockerfile: Dockerfile
+      args:
+        # Public key do Mercado Pago (Vite): embutida no bundle em build
+        # time. Sem ela o front roda em modo fake (token de demonstração).
+        VITE_MERCADOPAGO_PUBLIC_KEY: ${VITE_MERCADOPAGO_PUBLIC_KEY:-}
+    environment:
+      # O Vite dev server (docker-compose.override.yml) lê a public key do
+      # ambiente em startup; o build de produção a recebe via build arg.
+      VITE_MERCADOPAGO_PUBLIC_KEY: ${VITE_MERCADOPAGO_PUBLIC_KEY:-}
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-3000}:80"

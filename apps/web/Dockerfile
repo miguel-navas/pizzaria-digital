@@ -6,6 +6,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Public key do Mercado Pago (Vite): embutida no bundle em build time.
+# Sem ela o front roda em modo fake (token de demonstração). É pública
+# por design — nunca coloque access token ou segredo aqui.
+ARG VITE_MERCADOPAGO_PUBLIC_KEY
 RUN npm run build
 
 # ---- runtime ----

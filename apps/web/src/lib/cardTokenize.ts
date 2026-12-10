@@ -1,22 +1,33 @@
 // Tokenização do cartão (Sprint S3 — US-502, D4 + D7).
 //
 // O front NUNCA envia número, CVV ou validade ao BFF: o BFF recebe só o
-// token devolvido por `tokenizeCard`. A tokenização vive atrás desta
+// token devolvido pela tokenização. A tokenização vive atrás desta
 // abstração para que o SDK real do Mercado Pago (MercadoPago.js) possa ser
-// plugado aqui sem mudar o Checkout — basta trocar a implementação do modo
-// "real" por uma chamada ao `mp.createCardToken` com a public key.
+// plugado aqui sem mudar o Checkout.
 //
-// Modo atual: "fake" (dev) — NÃO HÁ credencial do Mercado Pago. O token é
-// gerado localmente a partir dos 4 últimos dígitos digitados
-// ("tok_dev_<last4>_<aleatório>") e marcado como fake; o BFF da S3 o trata
-// como pagamento de demonstração. Nenhum dado do cartão é persistido
-// (nem em localStorage): os campos vivem só no estado do formulário e são
-// limpos após a tokenização.
+// Dois modos (definidos pela presença da public key em build):
+// - "real": MercadoPago.js v2 (Core Methods / Secure Fields) — os dados do
+//   cartão são digitados em iframes do Mercado Pago (`initMercadoPagoCardFields`)
+//   e o token é criado por `mp.fields.createCardToken`. É esse caminho que
+//   dá ao Mercado Pago o contexto de dispositivo/sessão do navegador. A
+//   public key vem de `VITE_MERCADOPAGO_PUBLIC_KEY` (pública por design).
+// - "fake" (dev, sem a variável): o token é gerado localmente a partir dos
+//   4 últimos dígitos digitados ("tok_dev_<last4>_<aleatório>") e marcado
+//   como fake; o BFF da S3 o trata como pagamento de demonstração.
+// Nenhum dado do cartão é persistido (nem em localStorage): no modo real os
+// campos vivem nos iframes do Mercado Pago; no modo fake, só no estado do
+// formulário, limpos após a tokenização.
 
 export type CardTokenizeMode = 'fake' | 'real'
 
-/** Modo de tokenização em uso. "fake" até haver public key do Mercado Pago. */
-export const CARD_TOKENIZE_MODE: CardTokenizeMode = 'fake'
+/** Public key do Mercado Pago (Vite) — pública por design; ausente = modo fake. */
+export const MERCADOPAGO_PUBLIC_KEY: string | undefined =
+  import.meta.env.VITE_MERCADOPAGO_PUBLIC_KEY || undefined
+
+/** Modo de tokenização em uso: "real" quando há public key, "fake" sem ela. */
+export const CARD_TOKENIZE_MODE: CardTokenizeMode = MERCADOPAGO_PUBLIC_KEY
+  ? 'real'
+  : 'fake'
 
 export interface CardFormInput {
   number: string
@@ -111,8 +122,8 @@ export function validateCardForm(input: CardFormInput, now: Date = new Date()): 
 /**
  * Tokeniza o cartão. No modo "fake" gera um token local de demonstração
  * a partir dos 4 últimos dígitos — o BFF recebe SÓ este token. No modo
- * "real" (a implementar com a public key do Mercado Pago) esta função deve
- * chamar o SDK do Mercado Pago e nunca tocar nos dados brutos.
+ * "real" esta função NÃO é usada: os dados vivem nos iframes do Mercado
+ * Pago e o token sai de `initMercadoPagoCardFields(...).createToken(...)`.
  */
 export async function tokenizeCard(input: CardFormInput): Promise<CardToken> {
   const errors = validateCardForm(input)
@@ -120,9 +131,11 @@ export async function tokenizeCard(input: CardFormInput): Promise<CardToken> {
     throw new Error(Object.values(errors)[0])
   }
   if (CARD_TOKENIZE_MODE === 'real') {
-    // Ponto de integração do MercadoPago.js — exige a public key (ainda não
-    // existe). Não implementar aqui sem credencial.
-    throw new Error('Tokenização real do Mercado Pago ainda não configurada (falta a public key).')
+    // Os dados do cartão estão nos campos seguros do Mercado Pago, não
+    // neste formulário — use `initMercadoPagoCardFields` + `createToken`.
+    throw new Error(
+      'No modo real, tokenize o cartão pelos campos seguros do Mercado Pago.',
+    )
   }
   const digits = input.number.replace(/\D/g, '')
   const last4 = digits.slice(-4)
@@ -149,4 +162,202 @@ export function formatExpiry(value: string): string {
   const digits = value.replace(/\D/g, '').slice(0, 4)
   if (digits.length <= 2) return digits
   return `${digits.slice(0, 2)}/${digits.slice(2)}`
+}
+
+// ---------------------------------------------------------------------------
+// Modo real — MercadoPago.js v2 (Core Methods / Secure Fields).
+//
+// Documentação: "Integration via Core Methods" (Mercado Pago Developers):
+// carrega https://sdk.mercadopago.com/js/v2, instancia
+// `new MercadoPago(publicKey, { locale: 'pt-BR' })`, monta os campos
+// seguros (`cardNumber`, `expirationDate`, `securityCode`) em divs do
+// checkout e cria o token com `mp.fields.createCardToken(...)`. Os dados
+// do cartão nunca tocam o DOM da aplicação nem o BFF — só o token.
+// ---------------------------------------------------------------------------
+
+/** Tipos mínimos do MercadoPago.js v2 usados aqui (Core Methods). */
+export interface MercadoPagoField {
+  mount(containerId: string): MercadoPagoField
+  unmount(): void
+}
+
+export interface MercadoPagoFields {
+  create(
+    type: 'cardNumber' | 'expirationDate' | 'securityCode',
+    options: { placeholder?: string },
+  ): MercadoPagoField
+  createCardToken(options: {
+    cardholderName: string
+    identificationType?: string
+    identificationNumber?: string
+  }): Promise<{
+    id: string
+    last_four_digits?: string
+    first_six_digits?: string
+    status?: string
+  }>
+}
+
+export interface MercadoPagoInstance {
+  fields: MercadoPagoFields
+}
+
+export type MercadoPagoConstructor = new (
+  publicKey: string,
+  options?: { locale?: string },
+) => MercadoPagoInstance
+
+declare global {
+  interface Window {
+    MercadoPago?: MercadoPagoConstructor
+  }
+}
+
+const MP_SDK_URL = 'https://sdk.mercadopago.com/js/v2'
+
+let sdkLoadPromise: Promise<MercadoPagoConstructor> | null = null
+
+/**
+ * Carrega o SDK do Mercado Pago (uma única vez por página). Se o SDK já
+ * estiver presente (ex.: testes com `window.MercadoPago` mockado), resolve
+ * sem injetar o script.
+ */
+export function loadMercadoPagoSdk(): Promise<MercadoPagoConstructor> {
+  if (typeof window !== 'undefined' && window.MercadoPago) {
+    return Promise.resolve(window.MercadoPago)
+  }
+  if (sdkLoadPromise) return sdkLoadPromise
+  sdkLoadPromise = new Promise<MercadoPagoConstructor>((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = MP_SDK_URL
+    script.async = true
+    script.onload = () => {
+      const MP = window.MercadoPago
+      if (MP) resolve(MP)
+      else reject(new Error('O SDK do Mercado Pago não carregou corretamente.'))
+    }
+    script.onerror = () => {
+      sdkLoadPromise = null
+      reject(
+        new Error(
+          'Não foi possível carregar o formulário seguro do Mercado Pago. Verifique sua conexão e tente novamente.',
+        ),
+      )
+    }
+    document.head.appendChild(script)
+  })
+  return sdkLoadPromise
+}
+
+/** Ids dos containers (divs) onde os campos seguros são montados. */
+export interface MercadoPagoFieldContainers {
+  cardNumber: string
+  expirationDate: string
+  securityCode: string
+}
+
+/** Campos seguros montados: criam o token e desmontam os iframes. */
+export interface MercadoPagoCardFields {
+  createToken(input: {
+    cardholderName: string
+    identificationType?: string
+    identificationNumber?: string
+    mealVoucher?: boolean
+  }): Promise<CardToken>
+  unmount(): void
+}
+
+/** Mensagem amigável para erros de `createCardToken` do SDK. */
+export function friendlyMercadoPagoTokenError(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    const cause = (error as { cause?: unknown }).cause
+    if (Array.isArray(cause)) {
+      const descriptions = cause
+        .map((item) =>
+          typeof item === 'object' && item !== null
+            ? (item as { description?: unknown }).description
+            : undefined,
+        )
+        .filter((d): d is string => typeof d === 'string' && d.length > 0)
+      for (const description of descriptions) {
+        const lower = description.toLowerCase()
+        if (lower.includes('cardholder')) return 'Confira o nome impresso no cartão.'
+        if (lower.includes('identification')) return 'Confira o CPF do titular do cartão.'
+        if (lower.includes('security')) return 'Confira o CVV do cartão.'
+        if (lower.includes('expiration')) return 'Confira a validade do cartão.'
+        if (lower.includes('card_number') || lower.includes('card number')) {
+          return 'Confira o número do cartão.'
+        }
+      }
+      if (descriptions.length > 0) return descriptions[0]
+    }
+  }
+  return 'Não foi possível validar os dados do cartão. Confira os campos e tente novamente.'
+}
+
+/**
+ * Monta os campos seguros do Mercado Pago nos containers informados.
+ * Exige `VITE_MERCADOPAGO_PUBLIC_KEY` em build (modo real).
+ */
+export async function initMercadoPagoCardFields(
+  containers: MercadoPagoFieldContainers,
+): Promise<MercadoPagoCardFields> {
+  const publicKey = MERCADOPAGO_PUBLIC_KEY
+  if (!publicKey) {
+    throw new Error(
+      'Tokenização real do Mercado Pago ainda não configurada (falta a public key).',
+    )
+  }
+  const MP = await loadMercadoPagoSdk()
+  const mp = new MP(publicKey, { locale: 'pt-BR' })
+  // Limpa restos de uma montagem anterior no mesmo container (ex.:
+  // StrictMode em dev monta o efeito duas vezes).
+  for (const id of Object.values(containers)) {
+    document.getElementById(id)?.replaceChildren()
+  }
+  const cardNumber = mp.fields
+    .create('cardNumber', { placeholder: '0000 0000 0000 0000' })
+    .mount(containers.cardNumber)
+  const expirationDate = mp.fields
+    .create('expirationDate', { placeholder: 'MM/AA' })
+    .mount(containers.expirationDate)
+  const securityCode = mp.fields
+    .create('securityCode', { placeholder: 'CVV' })
+    .mount(containers.securityCode)
+  return {
+    async createToken(input) {
+      let raw
+      try {
+        raw = await mp.fields.createCardToken({
+          cardholderName: input.cardholderName,
+          ...(input.identificationType && input.identificationNumber
+            ? {
+                identificationType: input.identificationType,
+                identificationNumber: input.identificationNumber,
+              }
+            : {}),
+        })
+      } catch (error) {
+        throw new Error(friendlyMercadoPagoTokenError(error), { cause: error })
+      }
+      const last4 = raw.last_four_digits ?? ''
+      const firstSix = raw.first_six_digits ?? ''
+      return {
+        token: raw.id,
+        last4,
+        brand: firstSix ? detectBrand(firstSix) : 'Cartão',
+        mealVoucher: input.mealVoucher ?? false,
+        fake: false,
+      }
+    },
+    unmount() {
+      for (const field of [cardNumber, expirationDate, securityCode]) {
+        try {
+          field.unmount()
+        } catch {
+          // Campo já desmontado: nada a fazer.
+        }
+      }
+    },
+  }
 }

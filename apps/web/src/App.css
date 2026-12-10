@@ -602,6 +602,23 @@
   color: #b91c1c;
 }
 
+/* Container dos campos seguros do Mercado Pago (US-502, modo real):
+   o iframe do SDK preenche a div — altura e borda iguais às dos inputs. */
+.checkout .mp-field {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.5rem;
+  padding: 0.5rem;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.checkout .mp-field iframe {
+  width: 100%;
+  border: 0;
+}
+
 .checkout-waiting img {
   display: block;
   margin: 1rem auto;

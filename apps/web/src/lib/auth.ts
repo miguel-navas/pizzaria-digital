@@ -37,6 +37,13 @@ export interface User {
   phone: string | null
   createdAt: string
   /**
+   * CPF do titular (US-102; o BFF o devolve em /api/account/me quando
+   * informado). O checkout usa-o como identificação do pagador na
+   * tokenização do cartão (MercadoPago.js) — sem ele o token é criado
+   * só com o nome do titular.
+   */
+  cpf?: string | null
+  /**
    * Papel (S4 — US-1002), quando o BFF o devolver em /api/account/me:
    * "network_admin" (admin da rede, vê todas as lojas) ou "store_admin"
    * (admin de uma loja, com `storeId`). O BFF da S1 não devolve estes

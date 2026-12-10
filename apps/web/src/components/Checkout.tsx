@@ -14,10 +14,11 @@
 //   polling do status do pedido a cada 5 s — a fonte de verdade é o BFF
 //   (US-503); nenhum callback local decide o pagamento.
 // - Cartão online (US-502): os dados do cartão NUNCA saem do aparelho —
-//   vão só para `tokenizeCard` (modo fake/dev, ver src/lib/cardTokenize.ts)
-//   e o BFF recebe apenas o token. VR/VA (D7) é uma opção do cartão: o
-//   usuário marca "vale-refeição/alimentação" e o front não diferencia
-//   os dados.
+//   no modo real vão só para os campos seguros do MercadoPago.js (ver
+//   src/lib/cardTokenize.ts) e o BFF recebe apenas o token; sem public
+//   key o modo é fake/dev (token local de demonstração). VR/VA (D7) é
+//   uma opção do cartão: o usuário marca "vale-refeição/alimentação" e
+//   o front não diferencia os dados.
 // - Pagamento na entrega (US-504): dinheiro com "troco para quanto?"
 //   (validado: troco >= total) ou cartão na maquininha (sem dados de
 //   cartão no front).
@@ -25,7 +26,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { formatPrice } from '../data/menu'
-import { listAddresses, type Address } from '../lib/auth'
+import { fetchMe, listAddresses, type Address } from '../lib/auth'
 import type { Cart } from '../lib/cart'
 import DeliveryZones from './DeliveryZones'
 import {
@@ -45,10 +46,12 @@ import {
   CARD_TOKENIZE_MODE,
   formatCardNumber,
   formatExpiry,
+  initMercadoPagoCardFields,
   tokenizeCard,
   validateCardForm,
   type CardFormInput,
   type CardValidationErrors,
+  type MercadoPagoCardFields,
 } from '../lib/cardTokenize'
 import {
   couponReasonMessage,
@@ -348,6 +351,14 @@ export default function Checkout({
   const [changeFor, setChangeFor] = useState('')
   const [card, setCard] = useState<CardFormInput>(EMPTY_CARD)
   const [cardErrors, setCardErrors] = useState<CardValidationErrors>({})
+  // Modo real — MercadoPago.js (US-502): campos seguros do cartão. O
+  // handle vive num ref (o efeito de montagem/desmontagem o gerencia);
+  // `mpFieldsReady`/`mpFieldsError` alimentam a UI e a confirmação.
+  const mpFieldsRef = useRef<MercadoPagoCardFields | null>(null)
+  const [mpFieldsReady, setMpFieldsReady] = useState(false)
+  const [mpFieldsError, setMpFieldsError] = useState<string | null>(null)
+  // CPF do perfil (US-102) para a identificação do titular no token.
+  const [payerCpf, setPayerCpf] = useState<string | null>(null)
 
   const [preview, setPreview] = useState<CheckoutPreview | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -423,6 +434,53 @@ export default function Checkout({
   useEffect(() => {
     if (!redeemEligible) setRedeemLoyalty(false)
   }, [redeemEligible])
+
+  // Modo real — MercadoPago.js (US-502): monta os campos seguros quando o
+  // pagamento é cartão. Os campos ficam montados enquanto o método for
+  // cartão (o fieldset fica oculto na revisão, passo 3) para o token ser
+  // criado na confirmação; desmonta ao trocar de método. O CPF do perfil
+  // vai como identificação do titular no token (sem ele, só o nome).
+  useEffect(() => {
+    if (CARD_TOKENIZE_MODE !== 'real' || paymentMethod !== 'card') return
+    let cancelled = false
+    setMpFieldsReady(false)
+    setMpFieldsError(null)
+    fetchMe()
+      .then((user) => {
+        if (!cancelled && user.cpf) setPayerCpf(user.cpf)
+      })
+      .catch(() => {
+        // Sem CPF o token é criado só com o nome do titular.
+      })
+    initMercadoPagoCardFields({
+      cardNumber: 'mp-card-number',
+      expirationDate: 'mp-card-expiry',
+      securityCode: 'mp-card-cvv',
+    })
+      .then((fields) => {
+        if (cancelled) {
+          fields.unmount()
+          return
+        }
+        mpFieldsRef.current = fields
+        setMpFieldsReady(true)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setMpFieldsError(
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível carregar o formulário seguro do Mercado Pago.',
+          )
+        }
+      })
+    return () => {
+      cancelled = true
+      mpFieldsRef.current?.unmount()
+      mpFieldsRef.current = null
+      setMpFieldsReady(false)
+    }
+  }, [paymentMethod])
 
   const changeForValue = (() => {
     const parsed = Number(changeFor.replace(',', '.'))
@@ -561,17 +619,59 @@ export default function Checkout({
     try {
       let cardToken: string | undefined
       if (paymentMethod === 'card') {
-        const errors = validateCardForm(card)
-        setCardErrors(errors)
-        if (Object.keys(errors).length > 0) {
-          setStep(2)
-          setSubmitting(false)
-          return
+        if (CARD_TOKENIZE_MODE === 'real') {
+          // Os dados vivem nos iframes do Mercado Pago: só o nome do
+          // titular é validado aqui; o token sai dos campos seguros.
+          if (card.holderName.trim().length < 2) {
+            setCardErrors({ holderName: 'Informe o nome impresso no cartão.' })
+            setStep(2)
+            setSubmitting(false)
+            return
+          }
+          const fields = mpFieldsRef.current
+          if (!fields || !mpFieldsReady) {
+            setSubmitError(
+              mpFieldsError ??
+                'O formulário seguro do Mercado Pago ainda está carregando. Aguarde um instante e tente novamente.',
+            )
+            setSubmitting(false)
+            return
+          }
+          try {
+            // Só o token vai ao BFF — número/CVV/validade nunca saem daqui.
+            const token = await fields.createToken({
+              cardholderName: card.holderName.trim(),
+              identificationType: payerCpf ? 'CPF' : undefined,
+              identificationNumber: payerCpf ?? undefined,
+              mealVoucher: card.mealVoucher ?? false,
+            })
+            cardToken = token.token
+          } catch (err) {
+            // Erro de validação do token: volta ao passo do cartão para
+            // corrigir os campos (o token é descartado; um novo é criado
+            // na próxima tentativa).
+            setSubmitError(
+              err instanceof Error
+                ? err.message
+                : 'Não foi possível validar os dados do cartão.',
+            )
+            setStep(2)
+            setSubmitting(false)
+            return
+          }
+        } else {
+          const errors = validateCardForm(card)
+          setCardErrors(errors)
+          if (Object.keys(errors).length > 0) {
+            setStep(2)
+            setSubmitting(false)
+            return
+          }
+          // Só o token vai ao BFF — número/CVV/validade nunca saem daqui.
+          const token = await tokenizeCard(card)
+          cardToken = token.token
+          setCard(EMPTY_CARD)
         }
-        // Só o token vai ao BFF — número/CVV/validade nunca saem daqui.
-        const token = await tokenizeCard(card)
-        cardToken = token.token
-        setCard(EMPTY_CARD)
       }
       const created = await createOrder({
         fulfillment,
@@ -760,99 +860,6 @@ export default function Checkout({
             ))}
           </fieldset>
 
-          {paymentMethod === 'card' && (
-            <fieldset>
-              <legend>Dados do cartão</legend>
-              <p className="price-note">
-                Os dados do cartão ficam só neste aparelho e são enviados apenas
-                para gerar o token de pagamento — nunca chegam ao nosso servidor.
-                {CARD_TOKENIZE_MODE === 'fake' &&
-                  ' (Demonstração: sem credencial do Mercado Pago, o token é gerado localmente e nenhum pagamento real é feito.)'}
-              </p>
-              <label htmlFor="card-number">Número do cartão</label>
-              <input
-                id="card-number"
-                inputMode="numeric"
-                autoComplete="cc-number"
-                value={card.number}
-                onChange={(event) =>
-                  setCard((current) => ({
-                    ...current,
-                    number: formatCardNumber(event.target.value),
-                  }))
-                }
-                placeholder="0000 0000 0000 0000"
-              />
-              {cardErrors.number && (
-                <p className="error-message" role="alert">
-                  {cardErrors.number}
-                </p>
-              )}
-              <label htmlFor="card-holder">Nome impresso no cartão</label>
-              <input
-                id="card-holder"
-                autoComplete="cc-name"
-                value={card.holderName}
-                onChange={(event) =>
-                  setCard((current) => ({ ...current, holderName: event.target.value }))
-                }
-              />
-              {cardErrors.holderName && (
-                <p className="error-message" role="alert">
-                  {cardErrors.holderName}
-                </p>
-              )}
-              <label htmlFor="card-expiry">Validade (MM/AA)</label>
-              <input
-                id="card-expiry"
-                inputMode="numeric"
-                autoComplete="cc-exp"
-                value={card.expiry}
-                onChange={(event) =>
-                  setCard((current) => ({
-                    ...current,
-                    expiry: formatExpiry(event.target.value),
-                  }))
-                }
-                placeholder="MM/AA"
-              />
-              {cardErrors.expiry && (
-                <p className="error-message" role="alert">
-                  {cardErrors.expiry}
-                </p>
-              )}
-              <label htmlFor="card-cvv">CVV</label>
-              <input
-                id="card-cvv"
-                inputMode="numeric"
-                autoComplete="cc-csc"
-                value={card.cvv}
-                onChange={(event) =>
-                  setCard((current) => ({
-                    ...current,
-                    cvv: event.target.value.replace(/\D/g, '').slice(0, 4),
-                  }))
-                }
-                placeholder="123"
-              />
-              {cardErrors.cvv && (
-                <p className="error-message" role="alert">
-                  {cardErrors.cvv}
-                </p>
-              )}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={card.mealVoucher ?? false}
-                  onChange={(event) =>
-                    setCard((current) => ({ ...current, mealVoucher: event.target.checked }))
-                  }
-                />
-                Vale-refeição / vale-alimentação (VR/VA)
-              </label>
-            </fieldset>
-          )}
-
           {paymentMethod === 'cash_on_delivery' && (
             <div>
               <label htmlFor="change-for">Troco para quanto? (R$)</label>
@@ -889,6 +896,130 @@ export default function Checkout({
               Continuar para a revisão
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Cartão (US-502): o fieldset fica montado enquanto o método for
+          cartão — inclusive oculto na revisão (passo 3) — para os campos
+          seguros do Mercado Pago não serem destruídos antes da confirmação
+          (o token só é criado em "Confirmar pedido"). */}
+      {paymentMethod === 'card' && (
+        <div hidden={step !== 2}>
+          <fieldset>
+            <legend>Dados do cartão</legend>
+            {CARD_TOKENIZE_MODE === 'real' ? (
+              <>
+                <p className="price-note">
+                  Os dados do cartão são digitados nos campos seguros do
+                  Mercado Pago — o número, a validade e o CVV nunca passam
+                  pelo nosso servidor.
+                </p>
+                {mpFieldsError && (
+                  <p className="error-message" role="alert">
+                    {mpFieldsError}
+                  </p>
+                )}
+                {!mpFieldsReady && !mpFieldsError && (
+                  <p role="status">Carregando formulário seguro do Mercado Pago…</p>
+                )}
+                <label htmlFor="mp-card-number">Número do cartão</label>
+                <div id="mp-card-number" className="mp-field" />
+                <label htmlFor="mp-card-expiry">Validade (MM/AA)</label>
+                <div id="mp-card-expiry" className="mp-field" />
+                <label htmlFor="mp-card-cvv">CVV</label>
+                <div id="mp-card-cvv" className="mp-field" />
+              </>
+            ) : (
+              <>
+                <p className="price-note">
+                  Os dados do cartão ficam só neste aparelho e são enviados apenas
+                  para gerar o token de pagamento — nunca chegam ao nosso servidor.
+                  {' (Demonstração: sem credencial do Mercado Pago, o token é gerado localmente e nenhum pagamento real é feito.)'}
+                </p>
+                <label htmlFor="card-number">Número do cartão</label>
+                <input
+                  id="card-number"
+                  inputMode="numeric"
+                  autoComplete="cc-number"
+                  value={card.number}
+                  onChange={(event) =>
+                    setCard((current) => ({
+                      ...current,
+                      number: formatCardNumber(event.target.value),
+                    }))
+                  }
+                  placeholder="0000 0000 0000 0000"
+                />
+                {cardErrors.number && (
+                  <p className="error-message" role="alert">
+                    {cardErrors.number}
+                  </p>
+                )}
+                <label htmlFor="card-expiry">Validade (MM/AA)</label>
+                <input
+                  id="card-expiry"
+                  inputMode="numeric"
+                  autoComplete="cc-exp"
+                  value={card.expiry}
+                  onChange={(event) =>
+                    setCard((current) => ({
+                      ...current,
+                      expiry: formatExpiry(event.target.value),
+                    }))
+                  }
+                  placeholder="MM/AA"
+                />
+                {cardErrors.expiry && (
+                  <p className="error-message" role="alert">
+                    {cardErrors.expiry}
+                  </p>
+                )}
+                <label htmlFor="card-cvv">CVV</label>
+                <input
+                  id="card-cvv"
+                  inputMode="numeric"
+                  autoComplete="cc-csc"
+                  value={card.cvv}
+                  onChange={(event) =>
+                    setCard((current) => ({
+                      ...current,
+                      cvv: event.target.value.replace(/\D/g, '').slice(0, 4),
+                    }))
+                  }
+                  placeholder="123"
+                />
+                {cardErrors.cvv && (
+                  <p className="error-message" role="alert">
+                    {cardErrors.cvv}
+                  </p>
+                )}
+              </>
+            )}
+            <label htmlFor="card-holder">Nome impresso no cartão</label>
+            <input
+              id="card-holder"
+              autoComplete="cc-name"
+              value={card.holderName}
+              onChange={(event) =>
+                setCard((current) => ({ ...current, holderName: event.target.value }))
+              }
+            />
+            {cardErrors.holderName && (
+              <p className="error-message" role="alert">
+                {cardErrors.holderName}
+              </p>
+            )}
+            <label>
+              <input
+                type="checkbox"
+                checked={card.mealVoucher ?? false}
+                onChange={(event) =>
+                  setCard((current) => ({ ...current, mealVoucher: event.target.checked }))
+                }
+              />
+              Vale-refeição / vale-alimentação (VR/VA)
+            </label>
+          </fieldset>
         </div>
       )}
 
