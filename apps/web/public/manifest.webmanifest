@@ -1,5 +1,5 @@
 {
-  "background_color": "#ffffff",
+  "background_color": "#14100c",
   "description": "Peça pizza online — retire no balcão ou receba em casa.",
   "display": "standalone",
   "icons": [
@@ -28,5 +28,5 @@
   "scope": "/",
   "short_name": "Pizzaria",
   "start_url": "/",
-  "theme_color": "#b91c1c"
+  "theme_color": "#d9a441"
 }

@@ -1,25 +1,59 @@
+/* Pizzaria Digital — tema escuro artesanal (inspirado no layout Bella Pizza).
+   Fundo quente quase-preto, dourado como acento principal, creme para o texto.
+   Tipografia: Fraunces (títulos/marca) + Inter (texto/interface). */
+
+:root {
+  --bg: #14100c;
+  --surface: #1e1712;
+  --surface-2: #261d15;
+  --border: #3a2f23;
+  --border-gold: rgba(217, 164, 65, 0.35);
+  --gold: #d9a441;
+  --gold-light: #ecc87e;
+  --gold-deep: #9c7225;
+  --cream: #f5ede0;
+  --muted: #c4b49a;
+  --faint: #8d7f6a;
+  --red: #e5484d;
+  --red-soft: #fda4a4;
+  --green: #4ade80;
+  --green-soft: #bbf7d0;
+  --amber: #fbbf24;
+  --amber-soft: #fde68a;
+  --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --font-body: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: dark;
+}
+
 .app {
   max-width: 720px;
   margin: 0 auto;
   padding: 2rem 1rem 3rem;
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
-  color: #1f2937;
+  font-family: var(--font-body);
+  color: var(--cream);
+  background: var(--bg);
 }
 
 .header {
   text-align: center;
   margin-bottom: 2rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border-gold);
 }
 
 .header h1 {
-  font-size: 2.5rem;
+  font-family: var(--font-display);
+  font-size: 2.75rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   margin: 0 0 0.5rem;
-  color: #b91c1c;
+  color: var(--gold);
 }
 
 .tagline {
-  color: #6b7280;
+  color: var(--gold-light);
   margin: 0;
+  letter-spacing: 0.04em;
 }
 
 .store-picker {
@@ -31,24 +65,27 @@
 
 .store-picker label {
   font-weight: 600;
+  color: var(--cream);
 }
 
 .store-picker select {
   padding: 0.6rem;
   font-size: 1rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface-2);
+  color: var(--cream);
 }
 
 .store-info {
   margin: 0;
-  color: #6b7280;
+  color: var(--muted);
 }
 
 .closed-warning {
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
+  background: rgba(229, 72, 77, 0.12);
+  border: 1px solid rgba(229, 72, 77, 0.4);
+  color: var(--red-soft);
   border-radius: 8px;
   padding: 0.75rem;
   margin: 0;
@@ -58,11 +95,15 @@
   align-self: flex-start;
   padding: 0.6rem 1rem;
   font-size: 1rem;
-  border: 1px solid #b91c1c;
+  border: 1px solid var(--gold);
   border-radius: 8px;
-  background: #fff;
-  color: #b91c1c;
+  background: transparent;
+  color: var(--gold);
   cursor: pointer;
+}
+
+.location-button:hover {
+  background: rgba(217, 164, 65, 0.1);
 }
 
 .location-button:disabled {
@@ -72,34 +113,47 @@
 
 .location-message {
   margin: 0;
-  color: #6b7280;
+  color: var(--muted);
 }
 
 .store-home {
   margin-bottom: 2rem;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1rem;
+  background: var(--surface);
 }
 
 .store-home h2 {
-  font-size: 1.25rem;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  color: var(--gold);
   margin: 0 0 0.5rem;
 }
 
 .store-home h3 {
   font-size: 1rem;
   margin: 1rem 0 0.25rem;
+  color: var(--cream);
 }
 
 .store-home p {
   margin: 0.25rem 0;
-  color: #374151;
+  color: var(--muted);
 }
 
 .store-home progress {
   width: 100%;
   height: 0.75rem;
+  accent-color: var(--gold);
+}
+
+/* Destaque de promoções: caixa com borda dourada tracejada (Bella Pizza). */
+.promotions {
+  border: 2px dashed var(--border-gold);
+  border-radius: 12px;
+  padding: 1rem;
+  background: rgba(217, 164, 65, 0.08);
 }
 
 .promotions ul {
@@ -117,20 +171,28 @@
 .filter-button {
   padding: 0.4rem 0.9rem;
   font-size: 0.95rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
+  color: var(--muted);
   cursor: pointer;
 }
 
+.filter-button:hover {
+  border-color: var(--gold);
+  color: var(--gold-light);
+}
+
 .filter-button.active {
-  background: #b91c1c;
-  border-color: #b91c1c;
-  color: #fff;
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #171006;
+  font-weight: 600;
 }
 
 .menu label {
   font-weight: 600;
+  color: var(--cream);
 }
 
 .menu input[type='search'] {
@@ -140,18 +202,28 @@
   padding: 0.6rem;
   margin: 0.5rem 0 1rem;
   font-size: 1rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--cream);
+}
+
+.menu input[type='search']::placeholder {
+  color: var(--faint);
 }
 
 .menu h2 {
-  font-size: 1.5rem;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  color: var(--gold);
+  text-align: center;
   margin-bottom: 0.5rem;
 }
 
 .offline-note {
-  background: #fef3c7;
-  border: 1px solid #fcd34d;
+  background: rgba(217, 164, 65, 0.12);
+  border: 1px solid rgba(217, 164, 65, 0.4);
+  color: var(--amber-soft);
   border-radius: 8px;
   padding: 0.75rem;
 }
@@ -169,35 +241,49 @@
   display: flex;
   justify-content: space-between;
   gap: 1rem;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1rem;
+  background: var(--surface);
+  transition: border-color 150ms ease;
+}
+
+.menu-item:hover {
+  border-color: var(--border-gold);
 }
 
 .menu-item h3 {
+  font-family: var(--font-display);
   margin: 0 0 0.25rem;
+  color: var(--cream);
 }
 
 .menu-item p {
   margin: 0 0 0.5rem;
-  color: #6b7280;
+  color: var(--muted);
 }
 
 .category {
   font-size: 0.8rem;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: #b91c1c;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+  font-weight: 600;
 }
 
 .price {
   white-space: nowrap;
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--gold-light);
 }
 
 .footer {
   margin-top: 3rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border-gold);
   text-align: center;
-  color: #9ca3af;
+  color: var(--faint);
   font-size: 0.85rem;
 }
 
@@ -212,30 +298,34 @@
 }
 
 .account-nav span {
-  color: #374151;
+  color: var(--cream);
   font-weight: 600;
 }
 
 .account-panel {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1rem;
   margin-bottom: 2rem;
+  background: var(--surface);
 }
 
 .account-panel h2 {
-  font-size: 1.25rem;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  color: var(--gold);
   margin: 0 0 0.5rem;
 }
 
 .account-panel h3 {
   font-size: 1rem;
   margin: 1.5rem 0 0.25rem;
+  color: var(--cream);
 }
 
 .account-panel p {
   margin: 0.25rem 0 0.75rem;
-  color: #374151;
+  color: var(--muted);
 }
 
 .form-field {
@@ -247,25 +337,46 @@
 
 .form-field label {
   font-weight: 600;
+  color: var(--cream);
 }
 
 .form-field input {
   padding: 0.6rem;
   font-size: 1rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
   box-sizing: border-box;
   width: 100%;
+  background: var(--surface-2);
+  color: var(--cream);
+}
+
+.form-field input::placeholder {
+  color: var(--faint);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(217, 164, 65, 0.25);
 }
 
 .primary-button {
   padding: 0.6rem 1.2rem;
   font-size: 1rem;
-  border: 1px solid #b91c1c;
+  font-weight: 600;
+  border: 1px solid var(--gold);
   border-radius: 8px;
-  background: #b91c1c;
-  color: #fff;
+  background: var(--gold);
+  color: #171006;
   cursor: pointer;
+}
+
+.primary-button:hover {
+  background: var(--gold-light);
+  border-color: var(--gold-light);
 }
 
 .primary-button:disabled {
@@ -276,11 +387,15 @@
 .secondary-button {
   padding: 0.6rem 1rem;
   font-size: 1rem;
-  border: 1px solid #b91c1c;
+  border: 1px solid var(--gold);
   border-radius: 8px;
-  background: #fff;
-  color: #b91c1c;
+  background: transparent;
+  color: var(--gold);
   cursor: pointer;
+}
+
+.secondary-button:hover {
+  background: rgba(217, 164, 65, 0.1);
 }
 
 .link-button {
@@ -288,7 +403,7 @@
   border: none;
   padding: 0;
   font-size: 1rem;
-  color: #b91c1c;
+  color: var(--gold);
   cursor: pointer;
   text-decoration: underline;
 }
@@ -299,26 +414,29 @@
 }
 
 .link-button.danger {
-  color: #991b1b;
+  color: var(--red);
 }
 
 .error-message {
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
+  background: rgba(229, 72, 77, 0.12);
+  border: 1px solid rgba(229, 72, 77, 0.4);
+  color: var(--red-soft);
   border-radius: 8px;
   padding: 0.75rem;
 }
 
 .success-message {
-  background: #f0fdf4;
-  border: 1px solid #86efac;
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: var(--green-soft);
   border-radius: 8px;
   padding: 0.75rem;
 }
 
 .dev-token {
-  background: #fef3c7;
-  border: 1px solid #fcd34d;
+  background: rgba(217, 164, 65, 0.12);
+  border: 1px solid rgba(217, 164, 65, 0.4);
+  color: var(--amber-soft);
   border-radius: 8px;
   padding: 0.75rem;
 }
@@ -340,23 +458,24 @@
 }
 
 .address-card {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1rem;
+  background: var(--surface);
 }
 
 .address-card p {
   margin: 0.5rem 0 0;
-  color: #6b7280;
+  color: var(--muted);
 }
 
 .default-badge {
   font-size: 0.8rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  background: #f0fdf4;
-  border: 1px solid #86efac;
-  color: #166534;
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: var(--green-soft);
   border-radius: 999px;
   padding: 0.1rem 0.6rem;
 }
@@ -383,15 +502,18 @@
 
 .builder,
 .cart {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1rem;
   margin-bottom: 2rem;
+  background: var(--surface);
 }
 
 .builder h2,
 .cart h2 {
-  font-size: 1.25rem;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  color: var(--gold);
   margin: 0 0 0.5rem;
 }
 
@@ -399,10 +521,11 @@
 .cart h3 {
   font-size: 1rem;
   margin: 0.75rem 0 0.25rem;
+  color: var(--cream);
 }
 
 .builder fieldset {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem;
   margin: 0 0 1rem;
@@ -411,6 +534,7 @@
 .builder legend {
   font-weight: 600;
   padding: 0 0.25rem;
+  color: var(--cream);
 }
 
 .radio-group {
@@ -426,6 +550,7 @@
   gap: 0.5rem;
   font-weight: 400;
   padding: 0.15rem 0;
+  color: var(--cream);
 }
 
 .builder select,
@@ -433,11 +558,12 @@
 .builder input[type='number'] {
   padding: 0.6rem;
   font-size: 1rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
   box-sizing: border-box;
   width: 100%;
-  background: #fff;
+  background: var(--surface-2);
+  color: var(--cream);
   font-family: inherit;
 }
 
@@ -446,24 +572,28 @@
 }
 
 .live-price {
-  font-size: 1.15rem;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--gold-light);
   margin: 0.5rem 0 0.25rem;
 }
 
 .price-note {
   margin: 0 0 1rem;
-  color: #6b7280;
+  color: var(--muted);
   font-size: 0.9rem;
 }
 
 .builder-products {
   margin-top: 1.5rem;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
   padding-top: 0.5rem;
 }
 
 .builder-products h4 {
   margin: 0 0 0.25rem;
+  color: var(--cream);
 }
 
 .product-buy {
@@ -486,18 +616,21 @@
   display: flex;
   justify-content: space-between;
   gap: 1rem;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1rem;
+  background: var(--surface);
 }
 
 .cart-item h3 {
+  font-family: var(--font-display);
   margin: 0 0 0.25rem;
+  color: var(--cream);
 }
 
 .cart-item p {
   margin: 0.25rem 0;
-  color: #6b7280;
+  color: var(--muted);
 }
 
 .cart-item-actions {
@@ -517,9 +650,10 @@
   width: 2rem;
   height: 2rem;
   font-size: 1.1rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface-2);
+  color: var(--gold);
   cursor: pointer;
 }
 
@@ -533,18 +667,21 @@
   padding: 0.4rem;
   font-size: 1rem;
   text-align: center;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--cream);
 }
 
 .cart-totals {
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--border);
   padding-top: 0.75rem;
   margin-bottom: 1rem;
 }
 
 .cart-totals p {
   margin: 0.25rem 0;
+  color: var(--cream);
 }
 
 .cart-actions {
@@ -555,7 +692,7 @@
 
 /* Checkout (Sprint S3) */
 .checkout fieldset {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem;
   margin: 1rem 0;
@@ -567,6 +704,7 @@
 .checkout label {
   display: block;
   margin-top: 0.75rem;
+  color: var(--cream);
 }
 
 .checkout fieldset label {
@@ -580,9 +718,11 @@
   width: 100%;
   box-sizing: border-box;
   padding: 0.5rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 1rem;
+  background: var(--surface-2);
+  color: var(--cream);
 }
 
 .checkout-steps {
@@ -594,12 +734,12 @@
 }
 
 .checkout-steps li {
-  color: #6b7280;
+  color: var(--faint);
 }
 
 .checkout-steps li.active {
   font-weight: bold;
-  color: #b91c1c;
+  color: var(--gold);
 }
 
 /* Container dos campos seguros do Mercado Pago (US-502, modo real):
@@ -609,9 +749,9 @@
   box-sizing: border-box;
   min-height: 2.5rem;
   padding: 0.5rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface-2);
 }
 
 .checkout .mp-field iframe {
@@ -628,26 +768,30 @@
   width: 100%;
   box-sizing: border-box;
   padding: 0.5rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 0.9rem;
   word-break: break-all;
+  background: var(--surface-2);
+  color: var(--cream);
 }
 
 .orders .order-detail {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem;
   margin-top: 1rem;
+  background: var(--surface);
 }
 
 /* Operação da loja (Sprint S4 — US-505/601/602/603/1001/1002/1003) */
 
 .delivery-zones {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem 1rem;
   margin-top: 1rem;
+  background: var(--surface);
 }
 
 .delivery-zones ul {
@@ -656,18 +800,21 @@
 }
 
 .pickup-code {
-  border: 2px solid #b91c1c;
+  border: 2px solid var(--gold);
   border-radius: 8px;
   padding: 1rem;
   margin-top: 1rem;
   text-align: center;
+  background: rgba(217, 164, 65, 0.08);
 }
 
 .pickup-code strong {
   display: block;
+  font-family: var(--font-display);
   font-size: 3rem;
   letter-spacing: 0.5rem;
   margin: 0.5rem 0;
+  color: var(--gold);
 }
 
 .pickup-code img {
@@ -676,17 +823,19 @@
 }
 
 .delivery-tracking {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem 1rem;
   margin-top: 1rem;
+  background: var(--surface);
 }
 
 .cancel-confirm {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem 1rem;
   margin-top: 1rem;
+  background: var(--surface);
 }
 
 .kitchen-list {
@@ -698,9 +847,10 @@
 }
 
 .kitchen-item {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem;
+  background: var(--surface);
 }
 
 .kitchen-actions {
@@ -719,10 +869,11 @@
 }
 
 .ticket-print {
-  border: 1px dashed #6b7280;
+  border: 1px dashed var(--faint);
   border-radius: 8px;
   padding: 1rem;
   margin-top: 1rem;
+  background: var(--surface);
 }
 
 .admin-form {
@@ -737,6 +888,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  color: var(--cream);
 }
 
 .pickup-confirm input {
@@ -759,6 +911,8 @@
     left: 0;
     width: 100%;
     border: none;
+    background: #fff;
+    color: #000;
   }
   .ticket-print button {
     display: none;
@@ -774,12 +928,12 @@
 }
 
 .original-price {
-  color: #6b7280;
+  color: var(--faint);
 }
 
 .promotion-name {
   font-size: 0.8rem;
-  color: #b91c1c;
+  color: var(--gold);
   font-weight: 600;
 }
 
@@ -790,12 +944,14 @@
 
 .tracking-timeline li {
   padding: 0.35rem 0;
-  border-left: 3px solid #d1d5db;
+  border-left: 3px solid var(--border);
   padding-left: 0.6rem;
   margin-bottom: 0.35rem;
+  color: var(--muted);
 }
 
 .tracking-timeline li.current {
-  border-left-color: #b91c1c;
+  border-left-color: var(--gold);
   font-weight: 600;
+  color: var(--cream);
 }
